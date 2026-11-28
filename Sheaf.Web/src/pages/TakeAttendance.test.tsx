@@ -178,9 +178,11 @@ describe('TakeAttendance', () => {
   })
 
   it('TakeAttendance_EnterOnNameSearchedEarlier_WaitsForAFreshSearch', async () => {
+    let ninaLookups = 0
+
     // The first search for Nina finds no one; by the time her name is typed again, she may have been added.
     const { searched } = mockAttendanceApi({
-      lookup: name => (name === 'Nina' && searched.filter(n => n === 'Nina').length > 1 ? new Promise<Response>(() => {}) : json([])),
+      lookup: name => (name === 'Nina' && ++ninaLookups > 1 ? new Promise<Response>(() => {}) : json([])),
     })
 
     const { user } = renderAttendance()
