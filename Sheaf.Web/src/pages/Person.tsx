@@ -277,7 +277,7 @@ function EditPerson({ churchId, person, onReloaded, onDone }: EditPersonProps) {
         <Alert
           severity="warning"
           action={
-            <Button color="inherit" size="small" onClick={() => reload.mutate()} disabled={reload.isPending}>
+            <Button color="inherit" size="small" onClick={() => reload.mutate()} loading={reload.isPending}>
               Reload
             </Button>
           }
@@ -289,7 +289,7 @@ function EditPerson({ churchId, person, onReloaded, onDone }: EditPersonProps) {
       {saveError && <Alert severity="error">{saveError}</Alert>}
 
       <Box sx={{ display: 'flex', gap: 2 }}>
-        <Button variant="contained" onClick={() => save.mutate()} disabled={save.isPending || changedElsewhere || nameMissing}>
+        <Button variant="contained" onClick={() => save.mutate()} loading={save.isPending} disabled={changedElsewhere || nameMissing}>
           Save details
         </Button>
         <Button onClick={onDone} disabled={save.isPending}>

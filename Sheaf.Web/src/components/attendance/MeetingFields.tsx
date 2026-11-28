@@ -20,6 +20,8 @@ interface SaveBarProps {
   label: string
   /** How many are marked present, announced as it changes. */
   count: number
+  /** Shows a spinner and disables the button, so a meeting is never sent twice. */
+  saving: boolean
   disabled: boolean
   onSave: () => void
   children?: React.ReactNode
@@ -29,10 +31,10 @@ interface SaveBarProps {
  * The meeting's save button and present count. A button, not a form submit: Enter in the name search must choose a
  * person, never save the meeting.
  */
-export function SaveBar({ label, count, disabled, onSave, children }: SaveBarProps) {
+export function SaveBar({ label, count, saving, disabled, onSave, children }: SaveBarProps) {
   return (
     <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, flexWrap: 'wrap' }}>
-      <Button variant="contained" onClick={onSave} disabled={disabled}>
+      <Button variant="contained" onClick={onSave} loading={saving} disabled={disabled}>
         {label}
       </Button>
       {children}
