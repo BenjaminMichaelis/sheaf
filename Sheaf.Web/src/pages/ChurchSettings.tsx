@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState, type RefObject } from 'react'
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useSnackbar } from 'notistack'
 import { Alert, Box, Button, Chip, List, ListItem, ListItemText, Paper, Stack, TextField, Typography } from '@mui/material'
@@ -46,11 +46,13 @@ export default function ChurchSettings() {
 
 function GroupLabelsSection({ churchId }: { churchId: string }) {
   const headingId = useId()
+  // Focus comes back here after a save, since the button used is disabled while it saves.
+  const heading = useRef<HTMLHeadingElement>(null)
   const settings = useQuery(churchSettingsQuery(churchId))
 
   return (
     <Box component="section" aria-labelledby={headingId} sx={{ mb: 4 }}>
-      <Typography id={headingId} variant="h6" component="h2" sx={{ mt: 2, mb: 1 }}>
+      <Typography ref={heading} id={headingId} tabIndex={-1} variant="h6" component="h2" sx={{ mt: 2, mb: 1, outline: 'none' }}>
         Words for groups
       </Typography>
       {settings.data === undefined ? (
@@ -62,38 +64,56 @@ function GroupLabelsSection({ churchId }: { churchId: string }) {
           <Loading />
         )
       ) : (
-        // Keyed by what is saved, so the fields start again from it after a save here or elsewhere.
-        <GroupLabelsForm key={`${settings.data.groupLabel}\n${settings.data.groupLabelPlural}`} churchId={churchId} settings={settings.data} />
+        <GroupLabelsForm churchId={churchId} settings={settings.data} heading={heading} />
       )}
     </Box>
   )
 }
 
-function GroupLabelsForm({ churchId, settings }: { churchId: string; settings: ChurchSettingsResponse }) {
+interface GroupLabelsFormProps {
+  churchId: string
+  /** The latest saved settings; the fields start from them but a later refresh never replaces what is being typed. */
+  settings: ChurchSettingsResponse
+  heading: RefObject<HTMLHeadingElement | null>
+}
+
+function GroupLabelsForm({ churchId, settings, heading }: GroupLabelsFormProps) {
   const queryClient = useQueryClient()
   const { enqueueSnackbar } = useSnackbar()
   const [one, setOne] = useState(settings.groupLabel)
   const [many, setMany] = useState(settings.groupLabelPlural)
 
   const save = useMutation({
-    // The time zone is sent back unchanged: the API replaces the whole set of settings.
-    mutationFn: (labels: { groupLabel: string | null; groupLabelPlural: string | null }) =>
-      updateChurchSettings(churchId, { timeZoneId: settings.timeZoneId, ...labels }),
+    // Blank means the default word, as the API treats it. The time zone is sent back unchanged: the API replaces the
+    // whole set of settings.
+    mutationFn: ({ defaults }: { defaults: boolean }) =>
+      updateChurchSettings(churchId, {
+        timeZoneId: settings.timeZoneId,
+        groupLabel: defaults ? null : one.trim() || null,
+        groupLabelPlural: defaults ? null : many.trim() || null,
+      }),
     onSuccess: updated => {
       // The whole app reads the labels from this query, so every page uses the new words at once.
       queryClient.setQueryData(churchSettingsQuery(churchId).queryKey, updated)
+      setOne(updated.groupLabel)
+      setMany(updated.groupLabelPlural)
       enqueueSnackbar('Words for groups saved.', { variant: 'success' })
+      heading.current?.focus()
     },
   })
 
   const changed = one.trim() !== settings.groupLabel || many.trim() !== settings.groupLabelPlural
+  const saving = (defaults: boolean) => save.isPending && save.variables.defaults === defaults
 
   return (
-    <Stack spacing={2} component="form" onSubmit={event => {
-      event.preventDefault()
-      // Blank means the default word, as the API treats it.
-      save.mutate({ groupLabel: one.trim() || null, groupLabelPlural: many.trim() || null })
-    }}>
+    <Stack
+      spacing={2}
+      component="form"
+      onSubmit={event => {
+        event.preventDefault()
+        save.mutate({ defaults: false })
+      }}
+    >
       <Typography color="text.secondary">What the church calls one group and several, used everywhere in place of "Group" and "Groups".</Typography>
       <Box sx={{ display: 'flex', gap: 2, flexWrap: 'wrap' }}>
         <TextField
@@ -113,17 +133,30 @@ function GroupLabelsForm({ churchId, settings }: { churchId: string; settings: C
           sx={{ flex: '1 1 200px' }}
         />
       </Box>
-      {save.error && <Alert severity="error">{save.error.message}</Alert>}
+      {save.error && !save.isPending && <Alert severity="error">{save.error.message}</Alert>}
       <Box sx={{ display: 'flex', gap: 2, flexWrap: 'wrap' }}>
-        <Button type="submit" variant="contained" loading={save.isPending} disabled={!changed}>
+        <Button type="submit" variant="contained" loading={saving(false)} disabled={!changed || save.isPending}>
           Save words
         </Button>
-        <Button onClick={() => save.mutate({ groupLabel: null, groupLabelPlural: null })} disabled={save.isPending}>
+        <Button onClick={() => save.mutate({ defaults: true })} loading={saving(true)} disabled={save.isPending}>
           Use Group and Groups
         </Button>
       </Box>
     </Stack>
   )
+}
+
+/** A change to one group type: a new name, or retiring it or bringing it back (which keeps its name). */
+interface TypeChange {
+  type: GroupType
+  name: string
+  isRetired?: boolean
+}
+
+/** The control to focus once a change to a type is done, since the one used is disabled or gone meanwhile. */
+interface FocusTarget {
+  typeId: string
+  control: 'rename' | 'toggle'
 }
 
 function GroupTypesSection({ churchId }: { churchId: string }) {
@@ -135,40 +168,59 @@ function GroupTypesSection({ churchId }: { churchId: string }) {
   const state = pagedState(result)
   const [name, setName] = useState('')
   const [editing, setEditing] = useState<string | null>(null)
-  // The Rename button to focus once its row stops being edited, since the field that had focus is gone.
-  const [returnFocus, setReturnFocus] = useState<string | null>(null)
+  const [focusTarget, setFocusTarget] = useState<FocusTarget | null>(null)
+  const nameField = useRef<HTMLInputElement>(null)
+  const controls = useRef(new Map<string, HTMLButtonElement>())
   // Set on the click itself, so a quick double click can't add the type twice before the mutation reports it is pending.
   const adding = useRef(false)
 
+  // Resolves once the list shows the change, so its buttons stay disabled until then and never act on an old name.
   const refresh = () => queryClient.invalidateQueries({ queryKey: groupTypesQuery(churchId).queryKey })
 
   const add = useMutation({
     mutationFn: (typeName: string) => createGroupType(churchId, { name: typeName }),
-    onSuccess: created => {
+    onSuccess: async created => {
+      await refresh()
       setName('')
       enqueueSnackbar(`${created.name} added.`, { variant: 'success' })
-      void refresh()
     },
     onSettled: () => {
       adding.current = false
+      // Add is disabled while it saves, so focus goes back to the name, ready for the next type or a correction.
+      nameField.current?.focus()
     },
   })
 
   const change = useMutation({
     // Left out, isRetired keeps the type as it is, so a rename never brings a retired type back.
-    mutationFn: ({ type, name: newName, isRetired }: { type: GroupType; name: string; isRetired?: boolean; done: string }) =>
-      updateGroupType(churchId, type.id, { name: newName, isRetired }),
-    onSuccess: (_, { type, isRetired, done }) => {
-      // A rename closes its row and returns focus to the row's Rename button.
+    mutationFn: ({ type, name: newName, isRetired }: TypeChange) => updateGroupType(churchId, type.id, { name: newName, isRetired }),
+    onSuccess: async (updated, { type, isRetired }) => {
+      await refresh()
+
       if (isRetired === undefined) {
         setEditing(current => (current === type.id ? null : current))
-        setReturnFocus(type.id)
+        enqueueSnackbar(`${type.name} renamed to ${updated.name}.`, { variant: 'success' })
+      } else {
+        enqueueSnackbar(isRetired ? `${type.name} retired.` : `${type.name} brought back.`, { variant: 'success' })
       }
-
-      enqueueSnackbar(done, { variant: 'success' })
-      void refresh()
+    },
+    onSettled: (_, error, { type, isRetired }) => {
+      // A failed rename stays open with its reason; anything else goes back to the button that was used.
+      if (!(error && isRetired === undefined)) setFocusTarget({ typeId: type.id, control: isRetired === undefined ? 'rename' : 'toggle' })
     },
   })
+
+  // Focus moves once the target button exists and is enabled again, after the list has refreshed.
+  useEffect(() => {
+    if (focusTarget === null || change.isPending) return
+
+    const button = controls.current.get(`${focusTarget.typeId}:${focusTarget.control}`)
+
+    if (button) {
+      button.focus()
+      setFocusTarget(null)
+    }
+  }, [focusTarget, change.isPending, editing, state.items])
 
   const submitAdd = () => {
     const trimmed = name.trim()
@@ -176,10 +228,17 @@ function GroupTypesSection({ churchId }: { churchId: string }) {
     if (!trimmed || adding.current) return
 
     adding.current = true
+    change.reset()
     add.mutate(trimmed)
   }
 
-  const error = add.error ?? change.error
+  const startChange = (next: TypeChange) => {
+    add.reset()
+    change.mutate(next)
+  }
+
+  /** The change in progress or last failed for `type`, if any. */
+  const changeFor = (type: GroupType) => (change.variables?.type.id === type.id ? change : null)
 
   return (
     <Box component="section" aria-labelledby={headingId}>
@@ -202,7 +261,10 @@ function GroupTypesSection({ churchId }: { churchId: string }) {
           label={`New ${labels.one.toLowerCase()} type`}
           value={name}
           onChange={event => setName(event.target.value)}
+          inputRef={nameField}
           size="small"
+          error={add.isError}
+          helperText={add.isError ? add.error.message : undefined}
           slotProps={{ htmlInput: { maxLength: MAX_TYPE_NAME } }}
           sx={{ flex: 1 }}
         />
@@ -210,8 +272,6 @@ function GroupTypesSection({ churchId }: { churchId: string }) {
           Add
         </Button>
       </Box>
-
-      {error && !add.isPending && !change.isPending && <Alert severity="error" sx={{ mb: 2 }}>{error.message}</Alert>}
 
       {state.firstPageError && (
         <Alert severity="error" action={<RetryButton onClick={() => void result.refetch()} />}>
@@ -222,55 +282,36 @@ function GroupTypesSection({ churchId }: { churchId: string }) {
       {state.items.length > 0 && (
         <Paper variant="outlined">
           <List disablePadding aria-labelledby={headingId}>
-            {state.items.map((type, index) => (
-              <ListItem key={type.id} divider={index < state.items.length - 1} sx={{ flexWrap: 'wrap', gap: 1 }}>
-                {editing === type.id ? (
-                  <RenameType
-                    type={type}
-                    saving={change.isPending}
-                    onSave={newName => change.mutate({ type, name: newName, done: `${type.name} renamed to ${newName}.` })}
-                    onCancel={() => {
-                      setEditing(null)
-                      setReturnFocus(type.id)
-                    }}
-                  />
-                ) : (
-                  <>
-                    <ListItemText primary={type.name} sx={{ flex: '1 1 160px' }} />
-                    {type.isRetired && <Chip label="Retired" size="small" />}
-                    <Button
-                      size="small"
-                      aria-label={`Rename ${type.name}`}
-                      disabled={change.isPending}
-                      ref={node => {
-                        if (node && returnFocus === type.id) {
-                          node.focus()
-                          setReturnFocus(null)
-                        }
-                      }}
-                      onClick={() => setEditing(type.id)}
-                    >
-                      Rename
-                    </Button>
-                    <Button
-                      size="small"
-                      aria-label={`${type.isRetired ? 'Bring back' : 'Retire'} ${type.name}`}
-                      disabled={change.isPending}
-                      onClick={() =>
-                        change.mutate({
-                          type,
-                          name: type.name,
-                          isRetired: !type.isRetired,
-                          done: type.isRetired ? `${type.name} brought back.` : `${type.name} retired.`,
-                        })
-                      }
-                    >
-                      {type.isRetired ? 'Bring back' : 'Retire'}
-                    </Button>
-                  </>
-                )}
-              </ListItem>
-            ))}
+            {state.items.map((type, index) => {
+              const own = changeFor(type)
+              const ownRename = own !== null && own.variables?.isRetired === undefined
+
+              return (
+                <GroupTypeRow
+                  key={type.id}
+                  type={type}
+                  divider={index < state.items.length - 1}
+                  editing={editing === type.id}
+                  busy={change.isPending}
+                  renaming={ownRename && own.isPending}
+                  toggling={own !== null && !ownRename && own.isPending}
+                  renameError={ownRename && own.isError ? own.error.message : null}
+                  toggleError={own !== null && !ownRename && own.isError ? own.error.message : null}
+                  controls={controls}
+                  onRename={() => {
+                    change.reset()
+                    setEditing(type.id)
+                  }}
+                  onCancel={() => {
+                    change.reset()
+                    setEditing(null)
+                    setFocusTarget({ typeId: type.id, control: 'rename' })
+                  }}
+                  onSave={newName => startChange({ type, name: newName })}
+                  onToggle={() => startChange({ type, name: type.name, isRetired: !type.isRetired })}
+                />
+              )
+            })}
           </List>
         </Paper>
       )}
@@ -279,16 +320,82 @@ function GroupTypesSection({ churchId }: { churchId: string }) {
   )
 }
 
+interface GroupTypeRowProps {
+  type: GroupType
+  divider: boolean
+  editing: boolean
+  /** A change to some type is saving; one change at a time, so every row waits. */
+  busy: boolean
+  renaming: boolean
+  toggling: boolean
+  renameError: string | null
+  toggleError: string | null
+  /** Each row's Rename and Retire/Bring back buttons, by "id:control", so focus can return to them. */
+  controls: RefObject<Map<string, HTMLButtonElement>>
+  onRename: () => void
+  onCancel: () => void
+  onSave: (name: string) => void
+  onToggle: () => void
+}
+
+function GroupTypeRow({ type, divider, editing, busy, renaming, toggling, renameError, toggleError, controls, onRename, onCancel, onSave, onToggle }: GroupTypeRowProps) {
+  const register = (control: 'rename' | 'toggle') => (node: HTMLButtonElement | null) => {
+    const key = `${type.id}:${control}`
+
+    if (node) controls.current.set(key, node)
+    else controls.current.delete(key)
+  }
+
+  return (
+    <ListItem divider={divider} sx={{ flexWrap: 'wrap', gap: 1 }}>
+      {editing ? (
+        <RenameType type={type} saving={renaming} busy={busy} error={renameError} onSave={onSave} onCancel={onCancel} />
+      ) : (
+        <>
+          <ListItemText primary={type.name} sx={{ flex: '1 1 160px' }} />
+          {type.isRetired && <Chip label="Retired" size="small" />}
+          <Button size="small" aria-label={`Rename ${type.name}`} disabled={busy} ref={register('rename')} onClick={onRename}>
+            Rename
+          </Button>
+          <Button
+            size="small"
+            aria-label={`${type.isRetired ? 'Bring back' : 'Retire'} ${type.name}`}
+            loading={toggling}
+            disabled={busy}
+            ref={register('toggle')}
+            onClick={onToggle}
+          >
+            {type.isRetired ? 'Bring back' : 'Retire'}
+          </Button>
+          {toggleError && (
+            <Alert severity="error" sx={{ flexBasis: '100%' }}>
+              {toggleError}
+            </Alert>
+          )}
+        </>
+      )}
+    </ListItem>
+  )
+}
+
 interface RenameTypeProps {
   type: GroupType
   saving: boolean
+  busy: boolean
+  /** Why the API refused the last rename; the field keeps what was typed and takes focus so it can be corrected. */
+  error: string | null
   onSave: (name: string) => void
   onCancel: () => void
 }
 
-function RenameType({ type, saving, onSave, onCancel }: RenameTypeProps) {
+function RenameType({ type, saving, busy, error, onSave, onCancel }: RenameTypeProps) {
   const [name, setName] = useState(type.name)
+  const field = useRef<HTMLInputElement>(null)
   const trimmed = name.trim()
+
+  useEffect(() => {
+    if (error) field.current?.focus()
+  }, [error])
 
   return (
     <Box
@@ -296,7 +403,7 @@ function RenameType({ type, saving, onSave, onCancel }: RenameTypeProps) {
       onSubmit={event => {
         event.preventDefault()
 
-        if (trimmed && trimmed !== type.name) onSave(trimmed)
+        if (trimmed && trimmed !== type.name && !busy) onSave(trimmed)
       }}
       sx={{ display: 'flex', gap: 1, alignItems: 'flex-start', flex: 1, flexWrap: 'wrap' }}
     >
@@ -304,15 +411,18 @@ function RenameType({ type, saving, onSave, onCancel }: RenameTypeProps) {
         label={`New name for ${type.name}`}
         value={name}
         onChange={event => setName(event.target.value)}
+        inputRef={field}
         size="small"
         autoFocus
+        error={error !== null}
+        helperText={error ?? undefined}
         slotProps={{ htmlInput: { maxLength: MAX_TYPE_NAME } }}
         sx={{ flex: '1 1 200px' }}
       />
-      <Button type="submit" variant="contained" size="small" loading={saving} disabled={!trimmed || trimmed === type.name}>
+      <Button type="submit" variant="contained" size="small" loading={saving} disabled={!trimmed || trimmed === type.name || busy}>
         Save
       </Button>
-      <Button size="small" onClick={onCancel} disabled={saving}>
+      <Button size="small" onClick={onCancel} disabled={busy}>
         Cancel
       </Button>
     </Box>
