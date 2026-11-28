@@ -1,11 +1,11 @@
 import { useState } from 'react'
-import Box from '@mui/material/Box'
 import Button from '@mui/material/Button'
 import List from '@mui/material/List'
 import ListItemButton from '@mui/material/ListItemButton'
 import ListItemText from '@mui/material/ListItemText'
 import Paper from '@mui/material/Paper'
 import Typography from '@mui/material/Typography'
+import Container from '@mui/material/Container'
 import { useSnackbar } from 'notistack'
 import { useAuth } from '@/contexts/AuthContext'
 import { useChurch } from '@/contexts/ChurchContext'
@@ -20,7 +20,7 @@ export default function Home() {
 
   if (church !== null) {
     return (
-      <Box sx={{ maxWidth: 600, mx: 'auto', mt: 4 }}>
+      <Container maxWidth="sm" disableGutters sx={{ mt: 4 }}>
         <Typography variant="h4" component="h1" gutterBottom>
           {church.churchName}
         </Typography>
@@ -30,30 +30,30 @@ export default function Home() {
         <Button href="/groups" variant="contained" sx={{ mt: 2 }}>
           View {labels.many}
         </Button>
-      </Box>
+      </Container>
     )
   }
 
   return (
-    <Box sx={{ maxWidth: 600, mx: 'auto', mt: 4 }}>
+    <Container maxWidth="sm" disableGutters sx={{ mt: 4 }}>
       <Typography variant="h4" component="h1" gutterBottom>
         Sheaf
       </Typography>
       <Typography color="text.secondary">Leader-first relational capture for churches.</Typography>
-    </Box>
+    </Container>
   )
 }
 
 function NoChurch() {
   return (
-    <Box sx={{ maxWidth: 600, mx: 'auto', mt: 4 }}>
+    <Container maxWidth="sm" disableGutters sx={{ mt: 4 }}>
       <Typography variant="h4" component="h1" gutterBottom>
         You're not part of a church yet
       </Typography>
       <Typography color="text.secondary">
         Ask an administrator at your church to give your account access, then sign in again.
       </Typography>
-    </Box>
+    </Container>
   )
 }
 
@@ -76,7 +76,7 @@ function ChooseChurch() {
   }
 
   return (
-    <Box sx={{ maxWidth: 600, mx: 'auto', mt: 4 }}>
+    <Container maxWidth="sm" disableGutters sx={{ mt: 4 }}>
       <Typography id="choose-church-heading" variant="h4" component="h1" gutterBottom>
         Choose a church
       </Typography>
@@ -89,6 +89,6 @@ function ChooseChurch() {
           ))}
         </List>
       </Paper>
-    </Box>
+    </Container>
   )
 }

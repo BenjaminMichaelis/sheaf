@@ -129,7 +129,7 @@ export default function Layout() {
               variant="temporary"
               open={menuOpen}
               onClose={() => setMenuOpen(false)}
-              ModalProps={{ keepMounted: true }}
+              slotProps={{ root: { keepMounted: true } }}
               sx={{ '& .MuiDrawer-paper': { width: DRAWER_WIDTH } }}
             >
               {nav}

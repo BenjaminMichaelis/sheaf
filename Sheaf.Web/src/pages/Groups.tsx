@@ -1,7 +1,6 @@
 import type { ReactNode } from 'react'
 import { useInfiniteQuery } from '@tanstack/react-query'
 import Alert from '@mui/material/Alert'
-import Box from '@mui/material/Box'
 import Button from '@mui/material/Button'
 import Chip from '@mui/material/Chip'
 import Link from '@mui/material/Link'
@@ -10,6 +9,7 @@ import ListItem from '@mui/material/ListItem'
 import ListItemText from '@mui/material/ListItemText'
 import Paper from '@mui/material/Paper'
 import Typography from '@mui/material/Typography'
+import Container from '@mui/material/Container'
 import { RetryButton } from '@/components/Feedback'
 import PagedListFooter from '@/components/PagedList'
 import { pagedState } from '@/utils/paging'
@@ -43,7 +43,7 @@ function ChurchGroups({ churchId }: { churchId: string }) {
   const ended = byPhase('ended')
 
   return (
-    <Box sx={{ maxWidth: 720, mx: 'auto' }}>
+    <Container maxWidth="sm" disableGutters>
       <Typography variant="h4" component="h1" gutterBottom>
         {labels.many}
       </Typography>
@@ -81,7 +81,7 @@ function ChurchGroups({ churchId }: { churchId: string }) {
       )}
 
       <PagedListFooter state={state} fetchNextPage={() => void result.fetchNextPage()} />
-    </Box>
+    </Container>
   )
 }
 

@@ -4,8 +4,8 @@ import Box from '@mui/material/Box'
 import TextField from '@mui/material/TextField'
 import Button from '@mui/material/Button'
 import Typography from '@mui/material/Typography'
-import Paper from '@mui/material/Paper'
 import Link from '@mui/material/Link'
+import FormCard from '@/components/FormCard'
 import { useSnackbar } from 'notistack'
 import { useAuth } from '@/contexts/AuthContext'
 import { ApiError, EMAIL_NOT_CONFIRMED } from '@/services/apiClient'
@@ -40,59 +40,57 @@ export default function Login() {
   }
 
   return (
-    <Box sx={{ maxWidth: 400, mx: 'auto', mt: 4 }}>
-      <Paper elevation={3} sx={{ p: 4 }}>
-        <Typography variant="h4" component="h1" gutterBottom>
+    <FormCard>
+      <Typography variant="h4" component="h1" gutterBottom>
+        Login
+      </Typography>
+      <Box component="form" onSubmit={handleSubmit} sx={{ mt: 3 }}>
+        <TextField
+          fullWidth
+          label="Email"
+          type="email"
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+          margin="normal"
+          required
+          autoFocus
+          data-testid="email-input"
+        />
+        <TextField
+          fullWidth
+          label="Password"
+          type="password"
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          margin="normal"
+          required
+          data-testid="password-input"
+        />
+        <Button
+          type="submit"
+          variant="contained"
+          fullWidth
+          size="large"
+          sx={{ mt: 3 }}
+          loading={loading}
+          data-testid="login-button"
+        >
           Login
-        </Typography>
-        <Box component="form" onSubmit={handleSubmit} sx={{ mt: 3 }}>
-          <TextField
-            fullWidth
-            label="Email"
-            type="email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            margin="normal"
-            required
-            autoFocus
-            data-testid="email-input"
-          />
-          <TextField
-            fullWidth
-            label="Password"
-            type="password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            margin="normal"
-            required
-            data-testid="password-input"
-          />
-          <Button
-            type="submit"
-            variant="contained"
-            fullWidth
-            size="large"
-            sx={{ mt: 3 }}
-            loading={loading}
-            data-testid="login-button"
-          >
-            Login
-          </Button>
-          <Box sx={{ mt: 2, textAlign: 'center' }}>
-            <Typography variant="body2" sx={{ mb: 1 }}>
-              <Link href="/forgot-password">
-                Forgot password?
-              </Link>
-            </Typography>
-            <Typography variant="body2">
-              Don't have an account?{' '}
-              <Link href="/register">
-                Register
-              </Link>
-            </Typography>
-          </Box>
+        </Button>
+        <Box sx={{ mt: 2, textAlign: 'center' }}>
+          <Typography variant="body2" sx={{ mb: 1 }}>
+            <Link href="/forgot-password">
+              Forgot password?
+            </Link>
+          </Typography>
+          <Typography variant="body2">
+            Don't have an account?{' '}
+            <Link href="/register">
+              Register
+            </Link>
+          </Typography>
         </Box>
-      </Paper>
-    </Box>
+      </Box>
+    </FormCard>
   )
 }

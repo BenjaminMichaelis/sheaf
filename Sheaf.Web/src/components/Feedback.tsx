@@ -1,4 +1,4 @@
-import Box from '@mui/material/Box'
+import Box, { type BoxProps } from '@mui/material/Box'
 import Button from '@mui/material/Button'
 import CircularProgress from '@mui/material/CircularProgress'
 
@@ -11,10 +11,10 @@ export function RetryButton({ onClick }: { onClick: () => void }) {
   )
 }
 
-/** A centred spinner for content that is still loading. */
-export function Loading() {
+/** A centred spinner for content that is still loading. Other props, including `sx`, go to the root Box. */
+export function Loading({ sx, ...props }: BoxProps) {
   return (
-    <Box sx={{ display: 'flex', justifyContent: 'center', py: 3 }}>
+    <Box {...props} sx={[{ display: 'flex', justifyContent: 'center', py: 3 }, ...(Array.isArray(sx) ? sx : [sx])]}>
       <CircularProgress aria-label="Loading" />
     </Box>
   )

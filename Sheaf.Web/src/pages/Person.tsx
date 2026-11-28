@@ -17,6 +17,7 @@ import Stack from '@mui/material/Stack'
 import Switch from '@mui/material/Switch'
 import TextField from '@mui/material/TextField'
 import Typography from '@mui/material/Typography'
+import Container from '@mui/material/Container'
 import type { components } from '@/api/schema'
 import { Loading, RetryButton } from '@/components/Feedback'
 import HouseholdSection from '@/components/HouseholdSection'
@@ -73,7 +74,7 @@ function PersonPage({ churchId, personId }: { churchId: string; personId: string
   const shown = person.data
 
   return (
-    <Box sx={{ maxWidth: 720, mx: 'auto' }}>
+    <Container maxWidth="sm" disableGutters>
       <Stack direction="row" spacing={1} useFlexGap sx={{ alignItems: 'center', flexWrap: 'wrap', mb: 1 }}>
         <Typography ref={title} tabIndex={-1} variant="h4" component="h1" sx={{ outline: 'none' }}>
           {shown.name}
@@ -113,7 +114,7 @@ function PersonPage({ churchId, personId }: { churchId: string; personId: string
           <PersonAttendance churchId={churchId} personId={personId} />
         </>
       )}
-    </Box>
+    </Container>
   )
 }
 

@@ -3,10 +3,10 @@ import { useNavigate, useParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useSnackbar } from 'notistack'
 import Alert from '@mui/material/Alert'
-import Box from '@mui/material/Box'
 import Stack from '@mui/material/Stack'
 import TextField from '@mui/material/TextField'
 import Typography from '@mui/material/Typography'
+import Container from '@mui/material/Container'
 import type { components } from '@/api/schema'
 import AttendeesConfirmDialog from '@/components/attendance/AttendeesConfirmDialog'
 import AttendeesEditor from '@/components/attendance/AttendeesEditor'
@@ -108,7 +108,7 @@ function MeetingForm({ churchId, group, timeZoneId }: { churchId: string; group:
   const saveError = save.error !== null && !save.isPending && confirmationReasons(save.error) === null ? save.error.message : null
 
   return (
-    <Box sx={{ maxWidth: 720, mx: 'auto' }}>
+    <Container maxWidth="sm" disableGutters>
       <Typography variant="h4" component="h1">
         Attendance
       </Typography>
@@ -168,6 +168,6 @@ function MeetingForm({ churchId, group, timeZoneId }: { churchId: string; group:
         saving={save.isPending}
         onSaveAnyway={() => save.mutate({ confirm: true, people: attendees.newPeople })}
       />
-    </Box>
+    </Container>
   )
 }

@@ -4,8 +4,8 @@ import Box from '@mui/material/Box'
 import TextField from '@mui/material/TextField'
 import Button from '@mui/material/Button'
 import Typography from '@mui/material/Typography'
-import Paper from '@mui/material/Paper'
 import Link from '@mui/material/Link'
+import FormCard from '@/components/FormCard'
 import { useSnackbar } from 'notistack'
 import { useAuth } from '@/contexts/AuthContext'
 import { apiClient } from '@/services/apiClient'
@@ -92,68 +92,66 @@ export default function VerifyEmail() {
   }
 
   return (
-    <Box sx={{ maxWidth: 400, mx: 'auto', mt: 4 }}>
-      <Paper elevation={3} sx={{ p: 4 }}>
-        <Typography variant="h4" component="h1" gutterBottom>
-          Verify your email
-        </Typography>
-        <Typography variant="body2" color="text.secondary">
-          {knowsCredentials
-            ? `Check ${pendingVerification.email} for a six-digit code. It expires in about 10 minutes.`
-            : 'Enter your email, the six-digit code we emailed you, and the password you want to sign in with.'}
-        </Typography>
-        <Box component="form" onSubmit={handleSubmit} sx={{ mt: 2 }}>
-          {!knowsCredentials && (
-            <>
-              <TextField
-                fullWidth
-                label="Email"
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                margin="normal"
-                required
-                autoFocus
-                autoComplete="email"
-                data-testid="email-input"
-              />
-              <NewPasswordFields
-                password={password}
-                confirmPassword={confirmPassword}
-                onPasswordChange={setPassword}
-                onConfirmPasswordChange={setConfirmPassword}
-              />
-            </>
-          )}
-          <CodeField value={code} onChange={setCode} autoFocus={knowsCredentials} />
-          <Button
-            type="submit"
-            variant="contained"
-            fullWidth
-            size="large"
-            sx={{ mt: 3 }}
-            loading={loading}
-            data-testid="verify-button"
-          >
-            Verify
+    <FormCard>
+      <Typography variant="h4" component="h1" gutterBottom>
+        Verify your email
+      </Typography>
+      <Typography variant="body2" color="text.secondary">
+        {knowsCredentials
+          ? `Check ${pendingVerification.email} for a six-digit code. It expires in about 10 minutes.`
+          : 'Enter your email, the six-digit code we emailed you, and the password you want to sign in with.'}
+      </Typography>
+      <Box component="form" onSubmit={handleSubmit} sx={{ mt: 2 }}>
+        {!knowsCredentials && (
+          <>
+            <TextField
+              fullWidth
+              label="Email"
+              type="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              margin="normal"
+              required
+              autoFocus
+              autoComplete="email"
+              data-testid="email-input"
+            />
+            <NewPasswordFields
+              password={password}
+              confirmPassword={confirmPassword}
+              onPasswordChange={setPassword}
+              onConfirmPasswordChange={setConfirmPassword}
+            />
+          </>
+        )}
+        <CodeField value={code} onChange={setCode} autoFocus={knowsCredentials} />
+        <Button
+          type="submit"
+          variant="contained"
+          fullWidth
+          size="large"
+          sx={{ mt: 3 }}
+          loading={loading}
+          data-testid="verify-button"
+        >
+          Verify
+        </Button>
+        <Button fullWidth sx={{ mt: 1 }} onClick={handleResend} loading={resending} data-testid="resend-button">
+          Send a new code
+        </Button>
+        {knowsCredentials && (
+          <Button fullWidth sx={{ mt: 1 }} onClick={handleUseDifferentAccount} data-testid="different-account-button">
+            Use a different email or password
           </Button>
-          <Button fullWidth sx={{ mt: 1 }} onClick={handleResend} loading={resending} data-testid="resend-button">
-            Send a new code
-          </Button>
-          {knowsCredentials && (
-            <Button fullWidth sx={{ mt: 1 }} onClick={handleUseDifferentAccount} data-testid="different-account-button">
-              Use a different email or password
-            </Button>
-          )}
-          <Box sx={{ mt: 2, textAlign: 'center' }}>
-            <Typography variant="body2">
-              <Link href="/login" onClick={clearPendingVerification}>
-                Back to login
-              </Link>
-            </Typography>
-          </Box>
+        )}
+        <Box sx={{ mt: 2, textAlign: 'center' }}>
+          <Typography variant="body2">
+            <Link href="/login" onClick={clearPendingVerification}>
+              Back to login
+            </Link>
+          </Typography>
         </Box>
-      </Paper>
-    </Box>
+      </Box>
+    </FormCard>
   )
 }

@@ -13,6 +13,7 @@ import ListItemText from '@mui/material/ListItemText'
 import Paper from '@mui/material/Paper'
 import Stack from '@mui/material/Stack'
 import Typography from '@mui/material/Typography'
+import Container from '@mui/material/Container'
 import type { components } from '@/api/schema'
 import AttendeesConfirmDialog from '@/components/attendance/AttendeesConfirmDialog'
 import AttendeesEditor from '@/components/attendance/AttendeesEditor'
@@ -69,7 +70,7 @@ function MeetingPage({ churchId, groupId, sessionId }: { churchId: string; group
   const date = formatDate(shown.occurredOn)
 
   return (
-    <Box sx={{ maxWidth: 720, mx: 'auto' }}>
+    <Container maxWidth="sm" disableGutters>
       <Link href={`/groups/${groupId}`} variant="body2">
         {group.data ? `Back to ${group.data.name}` : 'Back to the group'}
       </Link>
@@ -92,7 +93,7 @@ function MeetingPage({ churchId, groupId, sessionId }: { churchId: string; group
       ) : (
         <MeetingDetails meeting={shown} correctButton={correctButton} onCorrect={() => setCorrecting(shown)} />
       )}
-    </Box>
+    </Container>
   )
 }
 
