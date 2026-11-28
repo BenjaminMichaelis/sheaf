@@ -332,9 +332,5 @@ describe('Meeting', () => {
   })
 })
 
-/** "Create new person", once the search for the typed name has finished (it can't be chosen while searching). */
-async function createOption() {
-  await waitFor(() => expect(screen.getByRole('option', { name: /Create new person/ })).toHaveAttribute('aria-disabled', 'false'))
-
-  return screen.getByRole('option', { name: /Create new person/ })
-}
+/** "Create new person", offered once the search for the typed name has finished. */
+const createOption = () => screen.findByRole('option', { name: /Create new person/ })
