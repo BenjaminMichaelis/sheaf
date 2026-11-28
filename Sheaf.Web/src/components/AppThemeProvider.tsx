@@ -1,5 +1,5 @@
 import { useEffect, type ReactNode } from 'react'
-import { CssBaseline } from '@mui/material'
+import CssBaseline from '@mui/material/CssBaseline'
 import { ThemeProvider, useColorScheme } from '@mui/material/styles'
 import { theme } from '@/theme'
 

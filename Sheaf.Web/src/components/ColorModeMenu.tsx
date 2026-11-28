@@ -1,7 +1,13 @@
 import { useId, useState, type ReactNode } from 'react'
-import { IconButton, ListItemIcon, ListItemText, Menu, MenuItem } from '@mui/material'
+import IconButton from '@mui/material/IconButton'
+import ListItemIcon from '@mui/material/ListItemIcon'
+import ListItemText from '@mui/material/ListItemText'
+import Menu from '@mui/material/Menu'
+import MenuItem from '@mui/material/MenuItem'
 import { useColorScheme } from '@mui/material/styles'
-import { DarkMode, LightMode, SettingsBrightness } from '@mui/icons-material'
+import DarkMode from '@mui/icons-material/DarkMode'
+import LightMode from '@mui/icons-material/LightMode'
+import SettingsBrightness from '@mui/icons-material/SettingsBrightness'
 
 type Mode = 'system' | 'light' | 'dark'
 

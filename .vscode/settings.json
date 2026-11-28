@@ -6,5 +6,8 @@
   ],
   "cSpell.words": [
     "ASPIREINTERACTION"
+  ],
+  "typescript.preferences.autoImportSpecifierExcludeRegexes": [
+    "^@mui/[^/]+$"
   ]
 }
