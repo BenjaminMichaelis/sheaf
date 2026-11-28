@@ -230,7 +230,7 @@ function CorrectMeeting({ churchId, groupId, meeting, onReloaded, onDone }: Corr
         <Alert
           severity="warning"
           action={
-            <Button color="inherit" size="small" onClick={() => reload.mutate()} disabled={reload.isPending}>
+            <Button color="inherit" size="small" onClick={() => reload.mutate()} loading={reload.isPending}>
               Reload
             </Button>
           }
@@ -244,8 +244,9 @@ function CorrectMeeting({ churchId, groupId, meeting, onReloaded, onDone }: Corr
       <SaveBar
         label="Save correction"
         count={attendees.count}
-        // Disabled while saving so a correction is never sent twice. Everyone may be taken off, so zero present is allowed.
-        disabled={save.isPending || changedElsewhere}
+        saving={save.isPending}
+        // Everyone may be taken off, so zero present is allowed.
+        disabled={changedElsewhere}
         onSave={() => save.mutate({ confirm: false, people: attendees.newPeople })}
       >
         <Button onClick={() => onDone('correct')} disabled={save.isPending}>
