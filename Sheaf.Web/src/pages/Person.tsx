@@ -76,7 +76,7 @@ function PersonPage({ churchId, personId }: { churchId: string; personId: string
 
   return (
     <Box sx={{ maxWidth: 720, mx: 'auto' }}>
-      <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexWrap: 'wrap', mb: 1 }}>
+      <Stack direction="row" spacing={1} useFlexGap sx={{ alignItems: 'center', flexWrap: 'wrap', mb: 1 }}>
         <Typography ref={title} tabIndex={-1} variant="h4" component="h1" sx={{ outline: 'none' }}>
           {shown.name}
         </Typography>
