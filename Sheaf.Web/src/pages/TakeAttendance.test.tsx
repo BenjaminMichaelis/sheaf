@@ -1,5 +1,5 @@
 import { Route, Routes } from 'react-router-dom'
-import { screen, waitFor, within } from '@testing-library/react'
+import { screen, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import type { components } from '@/api/schema'
 import { CONFIRMATION_REQUIRED_PROBLEM_TYPE, type ConfirmationReasons } from '@/services/apiClient'
@@ -94,12 +94,8 @@ function renderAttendance() {
 const saveButton = () => screen.findByRole('button', { name: 'Save attendance' })
 const nameBox = () => screen.findByRole('combobox', { name: 'Find or add a person' })
 
-/** "Create new person", once the search for the typed name has finished (it can't be chosen while searching). */
-async function createOption() {
-  await waitFor(() => expect(screen.getByRole('option', { name: /Create new person/ })).toHaveAttribute('aria-disabled', 'false'))
-
-  return screen.getByRole('option', { name: /Create new person/ })
-}
+/** "Create new person", offered once the search for the typed name has finished. */
+const createOption = () => screen.findByRole('option', { name: /Create new person/ })
 
 describe('TakeAttendance', () => {
   it('TakeAttendance_TickRosterAndSave_RecordsChurchDateAndOpensTheGroup', async () => {
@@ -164,6 +160,18 @@ describe('TakeAttendance', () => {
     await user.type(await nameBox(), 'Zoe Visitor{Enter}')
 
     expect(screen.queryByRole('dialog', { name: 'New person' })).not.toBeInTheDocument()
+  })
+
+  it('TakeAttendance_EnterOnceSearchFindsNoOne_OffersToCreateThem', async () => {
+    mockAttendanceApi({ lookup: () => json([]) })
+    const { user } = renderAttendance()
+
+    // Typing a new name and pressing Enter is how someone new is added from the keyboard, as on a phone.
+    await user.type(await nameBox(), 'Nina Newcomer')
+    await createOption()
+    await user.keyboard('{Enter}')
+
+    expect(await screen.findByRole('dialog', { name: 'New person' })).toBeInTheDocument()
   })
 
   it('TakeAttendance_EnterInEmptyNameBox_DoesNotSave', async () => {

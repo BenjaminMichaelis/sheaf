@@ -39,7 +39,9 @@ export default function PersonSearch({ churchId, label, onPick, onCreate }: Pers
   // Only results for exactly what is typed are offered, so a match for an earlier name can never be picked.
   const searching = typed.length >= LOOKUP_MIN_LENGTH && (name !== typed || lookup.isFetching)
   const matches = typed.length >= LOOKUP_MIN_LENGTH && name === typed ? (lookup.data ?? []) : []
-  const options: Option[] = typed ? (onCreate ? [...matches, { create: typed }] : matches) : []
+  // Create joins once the search is done, so a quick Enter can't create someone who is about to be found. It is left out
+  // rather than disabled: MUI highlights again only when the options change, which an option becoming enabled is not.
+  const options: Option[] = typed ? (onCreate && !searching ? [...matches, { create: typed }] : matches) : []
 
   return (
     <Autocomplete<Option>
@@ -64,12 +66,10 @@ export default function PersonSearch({ churchId, label, onPick, onCreate }: Pers
       filterOptions={all => all}
       getOptionLabel={option => ('create' in option ? option.create : option.name)}
       getOptionKey={optionKey}
-      // Only seen without the create option, which otherwise keeps the list from being empty.
+      // Seen while the list is empty, which with the create option is only while searching or where people can't be created.
       loading={searching}
       loadingText="Searching…"
       noOptionsText="No one found"
-      // Create waits for the search, so a quick Enter can't create someone who is about to be found.
-      getOptionDisabled={option => 'create' in option && searching}
       renderOption={({ key, ...props }, option) => (
         <Box component="li" key={key} {...props}>
           {'create' in option ? (
