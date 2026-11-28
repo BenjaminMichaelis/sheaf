@@ -21,7 +21,7 @@ public class PlanningCenterTests : ChurchApiTestBase
     private const string ReturnUrl = "/settings/integrations";
     private static readonly Uri RedirectUri = new("https://localhost" + PlanningCenterAuthenticationDefaults.CallbackPath);
 
-    private FakePlanningCenter Pco { get; } = new();
+    private FakePlanningCenter Pco => field ??= new(Time);
 
     /// <summary>Runs before a context saves a modified <see cref="ChurchIntegration"/>, outside any save it starts itself.</summary>
     private IntegrationSaveHook SaveHook { get; } = new();

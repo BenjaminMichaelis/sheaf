@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Time.Testing;
 
 using Sheaf.Data;
 using Sheaf.Data.Security;
@@ -17,7 +18,7 @@ namespace Sheaf.Api.Tests;
 /// </summary>
 public abstract class InMemoryApiTest : WebApplicationTest<ApiWebApplicationFactory, Program>
 {
-    protected AdjustableTimeProvider Time { get; } = new();
+    protected FakeTimeProvider Time { get; } = TestClock.Create();
 
     protected override void ConfigureTestServices(IServiceCollection services)
     {
@@ -35,13 +36,5 @@ public abstract class InMemoryApiTest : WebApplicationTest<ApiWebApplicationFact
     {
         await using AsyncServiceScope scope = Factory.Services.CreateAsyncScope();
         await action(scope.ServiceProvider);
-    }
-
-    /// <summary>A clock that starts at the real time and moves only when a test advances it.</summary>
-    protected sealed class AdjustableTimeProvider : TimeProvider
-    {
-        private long _utcTicks = DateTimeOffset.UtcNow.UtcTicks;
-        public override DateTimeOffset GetUtcNow() => new(Interlocked.Read(ref _utcTicks), TimeSpan.Zero);
-        public void Advance(TimeSpan elapsed) => Interlocked.Add(ref _utcTicks, elapsed.Ticks);
     }
 }

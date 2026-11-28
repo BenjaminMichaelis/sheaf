@@ -47,7 +47,7 @@ public class IdentityRequestSecurityTests : InMemoryApiTest
                 ?? throw new InvalidOperationException("The test account was not persisted.");
             await Assert.That(await manager.IsLockedOutAsync(stored)).IsTrue();
             DateTimeOffset until = await Assert.That(await manager.GetLockoutEndDateAsync(stored)).IsNotNull();
-            await Assert.That(until - DateTimeOffset.UtcNow).IsBetween(TimeSpan.FromMinutes(4), TimeSpan.FromMinutes(5));
+            await Assert.That(until - Time.GetUtcNow()).IsEqualTo(TimeSpan.FromMinutes(5));
         });
 
         using HttpResponseMessage correctPassword = await client.PostAsJsonAsync("/api/auth/login",
@@ -58,6 +58,27 @@ public class IdentityRequestSecurityTests : InMemoryApiTest
         await Assert.That(unknownAccount.StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
         await Assert.That(await correctPassword.Content.ReadAsStringAsync()).IsEqualTo(await unknownAccount.Content.ReadAsStringAsync());
         await Assert.That(correctPassword.Headers.Contains(HeaderNames.SetCookie)).IsFalse();
+    }
+
+    [Test]
+    public async Task Login_AfterLockoutPeriodPasses_SignsIn()
+    {
+        ApplicationUser user = await CreateUserAsync();
+        string email = user.Email ?? throw new InvalidOperationException("User has no email.");
+        using HttpClient client = CreateClient();
+        for (int attempt = 0; attempt < 5; attempt++)
+        {
+            using HttpResponseMessage response = await client.PostAsJsonAsync("/api/auth/login", new LoginRequest(email, "wrong-password"));
+            await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
+        }
+
+        Time.Advance(TimeSpan.FromMinutes(5) - TimeSpan.FromSeconds(1));
+        using HttpResponseMessage stillLocked = await client.PostAsJsonAsync("/api/auth/login", new LoginRequest(email, Password));
+        await Assert.That(stillLocked.StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
+
+        Time.Advance(TimeSpan.FromSeconds(2));
+        using HttpResponseMessage unlocked = await client.PostAsJsonAsync("/api/auth/login", new LoginRequest(email, Password));
+        await Assert.That(unlocked.StatusCode).IsEqualTo(HttpStatusCode.OK);
     }
 
     [Test]
