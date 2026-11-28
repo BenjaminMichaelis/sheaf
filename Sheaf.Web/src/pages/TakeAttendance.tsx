@@ -153,8 +153,8 @@ function MeetingForm({ churchId, group, timeZoneId }: { churchId: string; group:
         <SaveBar
           label="Save attendance"
           count={attendees.count}
-          // Disabled while saving so a meeting is never submitted twice.
-          disabled={save.isPending || !dateIsValid || !rosterReady || attendees.count === 0}
+          saving={save.isPending}
+          disabled={!dateIsValid || !rosterReady || attendees.count === 0}
           onSave={() => save.mutate({ confirm: false, people: attendees.newPeople })}
         />
       </Stack>
