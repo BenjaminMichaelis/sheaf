@@ -87,8 +87,8 @@ export default function Account() {
             onFirstNameChange={setFirstName}
             onLastNameChange={setLastName}
           />
-          <Button type="submit" variant="contained" fullWidth sx={{ mt: 2 }} disabled={savingName} data-testid="save-name-button">
-            {savingName ? 'Saving...' : 'Save name'}
+          <Button type="submit" variant="contained" fullWidth sx={{ mt: 2 }} loading={savingName} data-testid="save-name-button">
+            Save name
           </Button>
         </Box>
 
@@ -101,8 +101,8 @@ export default function Account() {
               We sent a six-digit code to {newEmail}. It expires in about 10 minutes.
             </Typography>
             <CodeField value={code} onChange={setCode} autoFocus />
-            <Button type="submit" variant="contained" fullWidth sx={{ mt: 2 }} disabled={loading} data-testid="confirm-email-button">
-              {loading ? 'Saving...' : 'Change email'}
+            <Button type="submit" variant="contained" fullWidth sx={{ mt: 2 }} loading={loading} data-testid="confirm-email-button">
+              Change email
             </Button>
             <Button
               fullWidth
@@ -139,8 +139,8 @@ export default function Account() {
               autoComplete="current-password"
               data-testid="current-password-input"
             />
-            <Button type="submit" variant="contained" fullWidth sx={{ mt: 2 }} disabled={loading} data-testid="send-code-button">
-              {loading ? 'Sending...' : 'Send code'}
+            <Button type="submit" variant="contained" fullWidth sx={{ mt: 2 }} loading={loading} data-testid="send-code-button">
+              Send code
             </Button>
           </Box>
         )}
