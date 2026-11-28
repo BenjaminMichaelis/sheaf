@@ -13,7 +13,7 @@ public interface IGroupService
     Task<GroupTypeResponse> GetTypeAsync(Guid id, CancellationToken ct);
     Task<GroupTypeResponse> CreateTypeAsync(GroupTypeRequest request, CancellationToken ct);
     Task<GroupTypeResponse> UpdateTypeAsync(Guid id, GroupTypeRequest request, CancellationToken ct);
-    Task<PagedResponse<GroupResponse>> GetGroupsAsync(PageRequest page, CancellationToken ct);
+    Task<PagedResponse<GroupListItemResponse>> GetGroupsAsync(PageRequest page, CancellationToken ct);
     Task<GroupResponse> GetGroupAsync(Guid id, CancellationToken ct);
     Task<GroupResponse> CreateGroupAsync(GroupRequest request, CancellationToken ct);
     Task<GroupResponse> UpdateGroupAsync(Guid id, Guid expectedVersion, GroupRequest request, CancellationToken ct);
@@ -54,11 +54,26 @@ public sealed class GroupService(ApplicationDbContext db, TrackerScope scope) : 
         return new(type.Id, type.Name, type.IsRetired);
     }
 
-    public async Task<PagedResponse<GroupResponse>> GetGroupsAsync(PageRequest page, CancellationToken ct)
+    public async Task<PagedResponse<GroupListItemResponse>> GetGroupsAsync(PageRequest page, CancellationToken ct)
     {
         var actor = await scope.ActorAsync(ct);
-        return await scope.Groups(actor, GroupPermission.View).OrderBy(g => g.Name).ThenBy(g => g.Id)
-            .Select(g => new GroupResponse(g.Id, g.Name, g.StartsAt, g.EndsAt, g.GroupTypeId, g.Version)).PageAsync(page, ct);
+        var groups = await scope.Groups(actor, GroupPermission.View).OrderBy(g => g.Name).ThenBy(g => g.Id).PageAsync(page, ct);
+        var ids = groups.Items.Select(g => g.Id).ToArray();
+        var now = scope.Now;
+        var leaders = (await db.GroupAssignments
+                .Where(a => ids.Contains(a.GroupId) && a.Role == GroupRole.Leader && a.StartsAt <= now && (a.EndsAt == null || a.EndsAt > now))
+                .Join(db.People, a => a.PersonId, p => p.Id, (a, p) => new { a.GroupId, Person = p })
+                .OrderBy(x => x.Person.FirstName).ThenBy(x => x.Person.LastName).ThenBy(x => x.Person.Id)
+                .Select(x => new
+                {
+                    x.GroupId,
+                    Leader = new SessionPersonResponse(x.Person.Id, x.Person.FirstName + (x.Person.LastName == null ? string.Empty : " " + x.Person.LastName))
+                })
+                .ToArrayAsync(ct))
+            .ToLookup(x => x.GroupId, x => x.Leader);
+        return new(
+            [.. groups.Items.Select(g => new GroupListItemResponse(g.Id, g.Name, g.StartsAt, g.EndsAt, g.GroupTypeId, [.. leaders[g.Id]], g.Version))],
+            groups.NextOffset);
     }
 
     public async Task<GroupResponse> GetGroupAsync(Guid id, CancellationToken ct) => Response((await scope.GroupAsync(id, GroupPermission.View, ct)).Group);

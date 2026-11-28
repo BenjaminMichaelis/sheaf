@@ -86,6 +86,10 @@ public sealed record GroupTypeResponse(Guid Id, string Name, bool IsRetired);
 public sealed record GroupRequest(string Name, DateTimeOffset StartsAt, Guid? GroupTypeId = null);
 /// <summary>A retained group and its lifecycle. Its version also changes when assignments are added or ended.</summary>
 public sealed record GroupResponse(Guid Id, string Name, DateTimeOffset StartsAt, DateTimeOffset? EndsAt, Guid? GroupTypeId, Guid Version) : IVersioned;
+/// <summary>A group in the groups list: its lifecycle and who leads it now.</summary>
+/// <param name="Leaders">Its current leaders by name, in name order; none once the group has ended.</param>
+public sealed record GroupListItemResponse(Guid Id, string Name, DateTimeOffset StartsAt, DateTimeOffset? EndsAt, Guid? GroupTypeId,
+    SessionPersonResponse[] Leaders, Guid Version) : IVersioned;
 /// <summary>Adds a person who is not already in the group, in the role the route names, from <paramref name="StartsAt"/>.</summary>
 public sealed record AssignmentRequest(Guid PersonId, DateTimeOffset StartsAt);
 /// <summary>An instant for leaving a group or ending a group.</summary>
@@ -95,8 +99,8 @@ public sealed record EndRequest(DateTimeOffset EndsAt);
 /// assignment ends then and a new one begins, so both intervals are kept.
 /// </summary>
 public sealed record RoleChangeRequest(GroupRole Role, DateTimeOffset StartsAt);
-/// <summary>A retained interval in which a person held one role in a group.</summary>
-public sealed record AssignmentResponse(Guid Id, Guid PersonId, GroupRole Role, DateTimeOffset StartsAt, DateTimeOffset? EndsAt);
+/// <summary>A retained interval in which a person, named by <paramref name="PersonName"/>, held one role in a group.</summary>
+public sealed record AssignmentResponse(Guid Id, Guid PersonId, string PersonName, GroupRole Role, DateTimeOffset StartsAt, DateTimeOffset? EndsAt);
 /// <summary>Household structure. Label may be omitted; an unspecified label preserves the existing label or defaults from the first submitted member's surname.</summary>
 public sealed record HouseholdRequest(Guid[] MemberIds, string? Label = null);
 /// <summary>A household with only member identifiers and first names.</summary>
