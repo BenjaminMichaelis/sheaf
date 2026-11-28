@@ -14,6 +14,7 @@ import Register from './pages/Register'
 import VerifyEmail from './pages/VerifyEmail'
 import ForgotPassword from './pages/ForgotPassword'
 import Account from './pages/Account'
+import ChurchSettings from './pages/ChurchSettings'
 import GroupMeetings from './pages/GroupMeetings'
 import Meeting from './pages/Meeting'
 import Person from './pages/Person'
@@ -69,6 +70,14 @@ function App() {
                   element={
                     <ProtectedRoute requireChurch>
                       <Meeting />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="settings"
+                  element={
+                    <ProtectedRoute requireChurch>
+                      <ChurchSettings />
                     </ProtectedRoute>
                   }
                 />

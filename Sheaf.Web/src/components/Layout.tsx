@@ -18,7 +18,7 @@ import {
   useMediaQuery,
   useTheme as useMuiTheme,
 } from '@mui/material'
-import { Groups as GroupsIcon, Home as HomeIcon, Menu as MenuIcon } from '@mui/icons-material'
+import { Groups as GroupsIcon, Home as HomeIcon, Menu as MenuIcon, Settings as SettingsIcon } from '@mui/icons-material'
 import { useAuth } from '@/contexts/AuthContext'
 import { useChurch } from '@/contexts/ChurchContext'
 import ChurchConflictDialog from './ChurchConflictDialog'
@@ -36,7 +36,7 @@ interface NavItem {
 export default function Layout() {
   const navigate = useNavigate()
   const { user, logout } = useAuth()
-  const { church, labels } = useChurch()
+  const { church, labels, can } = useChurch()
   // Under createRoot the first render already reads the real width (mui.com/material-ui/react-use-media-query).
   const isDesktop = useMediaQuery(useMuiTheme().breakpoints.up('md'))
   const [menuOpen, setMenuOpen] = useState(false)
@@ -47,6 +47,8 @@ export default function Layout() {
   const navItems: NavItem[] = [
     { to: '/', label: 'Home', icon: <HomeIcon /> },
     { to: '/groups', label: labels.many, icon: <GroupsIcon /> },
+    // Staff manage group types there, and Admins also the church's words for a group.
+    ...(can('manageGroups') ? [{ to: '/settings', label: 'Church settings', icon: <SettingsIcon /> }] : []),
   ]
 
   const handleLogout = async () => {
