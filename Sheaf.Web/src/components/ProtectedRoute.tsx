@@ -1,7 +1,7 @@
 import { Navigate } from 'react-router-dom'
 import { useAuth } from '@/contexts/AuthContext'
 import { useChurch } from '@/contexts/ChurchContext'
-import { CircularProgress, Box } from '@mui/material'
+import { Loading } from './Feedback'
 
 interface ProtectedRouteProps {
   children: React.ReactNode
@@ -14,11 +14,7 @@ export default function ProtectedRoute({ children, requireChurch = false }: Prot
   const { church } = useChurch()
 
   if (loading) {
-    return (
-      <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: '50vh' }}>
-        <CircularProgress aria-label="Loading" />
-      </Box>
-    )
+    return <Loading sx={{ alignItems: 'center', minHeight: '50vh' }} />
   }
 
   if (!user?.isAuthenticated) {
