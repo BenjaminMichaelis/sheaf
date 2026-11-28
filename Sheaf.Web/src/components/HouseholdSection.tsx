@@ -102,7 +102,7 @@ function NoHousehold({ churchId, person, canManage, heading }: HouseholdSectionP
           {start.error && <Alert severity="error">{start.error.message}</Alert>}
           <Box sx={{ display: 'flex', gap: 2 }}>
             {/* Stays disabled once started, until the page shows the new household, so it is never started twice. */}
-            <Button variant="contained" onClick={() => start.mutate()} disabled={start.isPending || start.isSuccess}>
+            <Button variant="contained" onClick={() => start.mutate()} loading={start.isPending} disabled={start.isSuccess}>
               Start household
             </Button>
             <Button onClick={() => setStarting(false)} disabled={start.isPending || start.isSuccess}>

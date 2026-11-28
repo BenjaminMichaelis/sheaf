@@ -79,10 +79,10 @@ export default function ForgotPassword() {
               fullWidth
               size="large"
               sx={{ mt: 3 }}
-              disabled={loading}
+              loading={loading}
               data-testid="reset-button"
             >
-              {loading ? 'Saving...' : 'Set new password'}
+              Set new password
             </Button>
             <Button
               fullWidth
@@ -117,10 +117,10 @@ export default function ForgotPassword() {
               fullWidth
               size="large"
               sx={{ mt: 3 }}
-              disabled={loading}
+              loading={loading}
               data-testid="send-code-button"
             >
-              {loading ? 'Sending...' : 'Send code'}
+              Send code
             </Button>
           </Box>
         )}

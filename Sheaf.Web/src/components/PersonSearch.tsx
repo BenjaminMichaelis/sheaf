@@ -36,17 +36,21 @@ export default function PersonSearch({ churchId, label, onPick, onCreate }: Pers
   const name = useDebouncedValue(typed, SEARCH_DELAY_MS)
   const lookup = useQuery(peopleLookupQuery(churchId, name))
 
-  // Only results for exactly what is typed are offered, so a match for an earlier name can never be picked.
-  const searching = typed.length >= LOOKUP_MIN_LENGTH && (name !== typed || lookup.isFetching)
+  // Only results for exactly what is typed are offered, so a match for an earlier name can never be picked. Results shown
+  // stay while they refresh in the background, so the list (and what is highlighted) doesn't change under the user;
+  // lookups aren't kept once no box shows them (see peopleLookupQuery), so an earlier search's answer is never reused.
+  const searching = typed.length >= LOOKUP_MIN_LENGTH && (name !== typed || lookup.isLoading)
   const matches = typed.length >= LOOKUP_MIN_LENGTH && name === typed ? (lookup.data ?? []) : []
-  const options: Option[] = typed ? (onCreate ? [...matches, { create: typed }] : matches) : []
+  // Create joins once the search is done, so a quick Enter can't create someone who is about to be found. It is left out
+  // rather than disabled: MUI highlights again only when the options change, which an option becoming enabled is not.
+  const options: Option[] = typed ? (onCreate && !searching ? [...matches, { create: typed }] : matches) : []
 
   return (
     <Autocomplete<Option>
       options={options}
       value={null}
       inputValue={input}
-      // The first option is highlighted, so Enter always chooses something; typed text survives closing the keyboard.
+      // The first option is highlighted, so Enter chooses it; typed text survives closing the keyboard.
       autoHighlight
       clearOnBlur={false}
       onInputChange={(_, value, reason) => {
@@ -64,12 +68,10 @@ export default function PersonSearch({ churchId, label, onPick, onCreate }: Pers
       filterOptions={all => all}
       getOptionLabel={option => ('create' in option ? option.create : option.name)}
       getOptionKey={optionKey}
-      // Only seen without the create option, which otherwise keeps the list from being empty.
+      // Shown in place of the list while the search for the typed name has no answer yet.
       loading={searching}
       loadingText="Searching…"
       noOptionsText="No one found"
-      // Create waits for the search, so a quick Enter can't create someone who is about to be found.
-      getOptionDisabled={option => 'create' in option && searching}
       renderOption={({ key, ...props }, option) => (
         <Box component="li" key={key} {...props}>
           {'create' in option ? (
@@ -88,7 +90,7 @@ export default function PersonSearch({ churchId, label, onPick, onCreate }: Pers
         <TextField
           {...params}
           label={label}
-          // The create option is always listed, so errors are shown here rather than as MUI's empty-list text.
+          // The create option follows a failed search too, so errors are shown here rather than as MUI's empty-list text.
           error={lookup.isError}
           helperText={lookup.isError ? `Search failed: ${lookup.error.message}` : undefined}
           // As MUI's asynchronous example does, the spinner joins Autocomplete's own adornment and props.

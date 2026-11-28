@@ -88,6 +88,9 @@ export const LOOKUP_MIN_LENGTH = 2
 export function peopleLookupQuery(churchId: string, name: string) {
   return queryOptions({
     queryKey: ['church', churchId, 'people', 'lookup', name],
+    // Results aren't kept once no box shows them, so a name searched again is searched afresh rather than answered from
+    // what may be out of date (someone added since could otherwise be created twice).
+    gcTime: 0,
     queryFn:
       name.length < LOOKUP_MIN_LENGTH
         ? skipToken

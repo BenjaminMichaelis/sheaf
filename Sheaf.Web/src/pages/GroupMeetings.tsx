@@ -37,7 +37,7 @@ function GroupPage({ churchId, groupId }: { churchId: string; groupId: string })
 
   return (
     <Box sx={{ maxWidth: 720, mx: 'auto' }}>
-      <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexWrap: 'wrap', mb: 1 }}>
+      <Stack direction="row" spacing={1} useFlexGap sx={{ alignItems: 'center', flexWrap: 'wrap', mb: 1 }}>
         <Typography variant="h4" component="h1">
           {group.data.name}
         </Typography>
