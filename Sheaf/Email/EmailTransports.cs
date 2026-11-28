@@ -26,6 +26,12 @@ internal sealed class EmailOptions
     /// <summary>The sender, e.g. <c>Sheaf &lt;no-reply@example.org&gt;</c>. Development has a default.</summary>
     public string? From { get; set; }
 
+    /// <summary>
+    /// The web app's address, e.g. <c>https://app.example.org</c>, which links in emails open. The AppHost sets it
+    /// locally; Development without the AppHost has a default.
+    /// </summary>
+    public Uri? WebAppUrl { get; set; }
+
     public SmtpOptions Smtp { get; set; } = new();
 }
 
@@ -125,6 +131,13 @@ internal sealed class EmailOptionsValidator(bool requireMailServer) : IValidateO
         {
             failures.Add("Email:From must be a valid sender address, e.g. \"Sheaf <no-reply@example.org>\".");
         }
+        if (options.WebAppUrl is not { IsAbsoluteUri: true } url
+            || (url.Scheme != Uri.UriSchemeHttps && (requireMailServer || url.Scheme != Uri.UriSchemeHttp)))
+        {
+            failures.Add(requireMailServer
+                ? "Email:WebAppUrl must be the web app's https address outside Development and Testing, so links in emails work and use TLS."
+                : "Email:WebAppUrl must be the web app's http or https address.");
+        }
         if (options.Smtp.Port is <= 0 or > IPEndPoint.MaxPort)
         {
             failures.Add("Email:Smtp:Port must be a valid TCP port.");
@@ -140,6 +153,9 @@ internal static class EmailServiceCollectionExtensions
 
     private const string DevelopmentSender = "Sheaf <no-reply@sheaf.localhost>";
 
+    /// <summary>Vite's default dev server address, for running the API and web app without the AppHost.</summary>
+    private static readonly Uri DevelopmentWebAppUrl = new("http://localhost:5173");
+
     /// <summary>Registers the outbox, account emails, options and a transport chosen from the options.</summary>
     internal static void AddSheafEmail(this WebApplicationBuilder builder, bool documentGeneration)
     {
@@ -148,6 +164,7 @@ internal static class EmailServiceCollectionExtensions
         builder.Services.AddHostedService<EmailDeliveryService>();
         builder.Services.AddSingleton<EmailCooldown>();
         builder.Services.AddScoped<AccountEmails>();
+        builder.Services.AddScoped<InvitationEmails>();
 
         bool developer = builder.Environment.IsDevelopment() || builder.Environment.IsEnvironment("Testing");
         string? mailpit = builder.Configuration.GetConnectionString(MailpitConnectionName);
@@ -162,6 +179,7 @@ internal static class EmailServiceCollectionExtensions
                 if (developer || documentGeneration)
                 {
                     email.From ??= DevelopmentSender;
+                    email.WebAppUrl ??= DevelopmentWebAppUrl;
                 }
             });
         builder.Services.AddSingleton<IValidateOptions<EmailOptions>>(

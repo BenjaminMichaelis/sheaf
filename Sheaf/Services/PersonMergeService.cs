@@ -214,6 +214,10 @@ public sealed class PersonMergeService(ApplicationDbContext db, TrackerScope sco
         // until the absorbed open rows are gone.
         foreach (var change in joined.Changes.Where(c => c.EndsAt is not null))
             change.Apply();
+        // The duplicate becomes read-only history, so a link sent for it can no longer be accepted. An Admin invites the
+        // survivor instead.
+        foreach (var invitation in await db.ChurchInvitations.Where(i => i.PersonId == duplicate.Id && i.IsOpen).ToArrayAsync(ct))
+            invitation.Close(now, actor.UserId);
         duplicate.MergedIntoId = survivor.Id;
         duplicate.MergedAt = now;
         duplicate.MergedByUserId = actor.UserId;

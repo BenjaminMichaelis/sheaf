@@ -27,6 +27,19 @@ public class EmailStartupTests
     }
 
     [Test]
+    [Arguments(null)]
+    [Arguments("http://client.example")]
+    [Arguments("/relative")]
+    public async Task Startup_ProductionWithoutHttpsWebAppUrl_Fails(string? webAppUrl)
+    {
+        await using ProductionApiFactory factory = new(keyIdentifier: KeyIdentifier, webAppUrl: webAppUrl);
+
+        await Assert.That(() => factory.CreateClient())
+            .Throws<OptionsValidationException>()
+            .WithMessageContaining("Email:WebAppUrl");
+    }
+
+    [Test]
     public async Task Startup_ProductionWithMailServer_Starts()
     {
         await using ProductionApiFactory factory = new(keyIdentifier: KeyIdentifier);

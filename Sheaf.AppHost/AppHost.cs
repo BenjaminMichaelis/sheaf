@@ -128,13 +128,20 @@ if (sql is not null)
 backend.WaitForCompletion(backendMigrations);
 
 #pragma warning disable ASPIREBROWSERLOGS001
-builder.AddJavaScriptApp("Sheaf-frontend", "../Sheaf.Web", "dev")
+var frontend = builder.AddJavaScriptApp("Sheaf-frontend", "../Sheaf.Web", "dev")
     .WithPnpm(install: true)
     .WithHttpEndpoint(env: "PORT")
     .WithExternalHttpEndpoints()
     .WithDependency(backend)
     .WithEnvironment("APP_BACKEND_HTTP", backend.GetEndpoint("http"));
 #pragma warning restore ASPIREBROWSERLOGS001
+
+// Links in emails, such as invitations, open the local web app. Deployed environments set Email:WebAppUrl to the web
+// app's public https address themselves; the dev server's endpoint must never stand in for it.
+if (!builder.ExecutionContext.IsPublishMode)
+{
+    backend.WithEnvironment("Email__WebAppUrl", frontend.GetEndpoint("http"));
+}
 
 
 builder.Build().Run();

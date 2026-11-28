@@ -47,7 +47,7 @@ interface Update {
 }
 
 interface ApiOptions {
-  role?: 'Leader' | 'Staff'
+  role?: 'Leader' | 'Staff' | 'Admin'
   /** Returned in turn by each profile read: a profile, or a function answering with an error. */
   reads?: (PersonResponse | (() => Response))[]
   update?: (request: PersonRequest) => Response
@@ -66,6 +66,7 @@ function mockPersonApi({ role = 'Leader', reads = [max()], update = () => json(m
 
       return next instanceof Function ? next() : json(next)
     },
+    'GET /api/church/invitations': () => json({ items: [], nextOffset: null }),
     'GET /api/church/people/p-max/groups': () => {
       historyRequests.push('groups')
 
@@ -347,5 +348,33 @@ describe('Person', () => {
     expect(screen.getByRole('link', { name: '555-0100' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Edit details' })).toHaveFocus()
     expect(updates).toEqual([])
+  })
+
+  it('Person_Admin_OffersInvitingThePerson', async () => {
+    mockPersonApi({ role: 'Admin' })
+    renderPerson()
+
+    expect(await screen.findByRole('button', { name: 'Invite' })).toBeInTheDocument()
+    expect(screen.getByText("Max Member hasn't been invited to use Sheaf.")).toBeInTheDocument()
+  })
+
+  it('Person_Staff_DoesNotOfferInviting', async () => {
+    mockPersonApi({ role: 'Staff' })
+    renderPerson()
+
+    // Attendance loads after the profile, so by then every section the page will show is there.
+    expect(await screen.findByRole('list', { name: 'Attendance' })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Invitation' })).not.toBeInTheDocument()
+  })
+
+  it.each([
+    ['merged', max({ mergedIntoId: 'p-kept' })],
+    ['inactive', max({ isActive: false })],
+  ])('Person_AdminViewing%sRecord_DoesNotOfferInviting', async (_, record) => {
+    mockPersonApi({ role: 'Admin', reads: [record] })
+    renderPerson()
+
+    expect(await screen.findByRole('heading', { level: 1, name: 'Max Member' })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Invitation' })).not.toBeInTheDocument()
   })
 })

@@ -4,6 +4,7 @@ import { Box, TextField, Button, Typography, Paper, Link } from '@mui/material'
 import { useSnackbar } from 'notistack'
 import { useAuth } from '@/contexts/AuthContext'
 import { ApiError, EMAIL_NOT_CONFIRMED } from '@/services/apiClient'
+import { pathAfterSignIn } from '@/utils/invitationLink'
 
 export default function Login() {
   const [email, setEmail] = useState('')
@@ -20,7 +21,7 @@ export default function Login() {
     try {
       await login({ email, password })
       enqueueSnackbar('Login successful', { variant: 'success' })
-      navigate('/')
+      navigate(pathAfterSignIn())
     } catch (error) {
       if (error instanceof ApiError && error.problem?.type === EMAIL_NOT_CONFIRMED) {
         navigate('/verify-email')

@@ -304,3 +304,72 @@ export async function updateHousehold(churchId: string, householdId: string, ver
 
   return data
 }
+
+const INVITATIONS_PAGE_SIZE = 50
+
+type InvitationRequest = components['schemas']['InvitationRequest']
+
+/** The key every invitation query starts with, so invalidating it refreshes them all. */
+export function invitationsKey(churchId: string) {
+  return ['church', churchId, 'invitations'] as const
+}
+
+/** The church's invitations, newest first, one page at a time, with who sent, accepted or revoked each; Admins only. */
+export function invitationsQuery(churchId: string) {
+  return infiniteQueryOptions({
+    queryKey: [...invitationsKey(churchId), 'list'],
+    queryFn: async ({ pageParam, signal }) => {
+      const { data } = await apiClient.GET('/api/church/invitations', {
+        params: { query: { offset: pageParam, limit: INVITATIONS_PAGE_SIZE } },
+        headers: churchHeaders(churchId),
+        signal,
+      })
+
+      return { items: data?.items ?? [], nextOffset: data?.nextOffset == null ? null : Number(data.nextOffset) }
+    },
+    initialPageParam: 0,
+    getNextPageParam: lastPage => lastPage.nextOffset,
+  })
+}
+
+/** A person's most recent invitation, or null if they have none; Admins only. */
+export function latestInvitationQuery(churchId: string, personId: string) {
+  return queryOptions({
+    // Under the church's invitations key, so refreshing invitations also refreshes this.
+    queryKey: [...invitationsKey(churchId), 'latest', personId],
+    queryFn: async ({ signal }) => {
+      const { data } = await apiClient.GET('/api/church/invitations', {
+        params: { query: { personId, limit: 1 } },
+        headers: churchHeaders(churchId),
+        signal,
+      })
+
+      return data?.items[0] ?? null
+    },
+  })
+}
+
+/** Emails `request.email` a link to use the church as this person; any earlier open invitation for them is revoked. */
+export async function invitePerson(churchId: string, personId: string, request: InvitationRequest) {
+  const { data } = await apiClient.POST('/api/church/people/{personId}/invitations', {
+    params: { path: { personId } },
+    headers: churchHeaders(churchId),
+    body: request,
+  })
+
+  if (!data) throw new Error('Invitation response is empty.')
+
+  return data
+}
+
+/** Revokes a pending invitation so its link stops working. */
+export async function revokeInvitation(churchId: string, invitationId: string) {
+  const { data } = await apiClient.POST('/api/church/invitations/{invitationId}/revoke', {
+    params: { path: { invitationId } },
+    headers: churchHeaders(churchId),
+  })
+
+  if (!data) throw new Error('Invitation response is empty.')
+
+  return data
+}

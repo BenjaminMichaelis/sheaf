@@ -347,7 +347,8 @@ public class ProductionSecurityStartupTests
             {
                 ["DataProtection:KeyVaultKeyIdentifier"] = "https://vault.example/keys/test",
                 ["Email:Smtp:Host"] = "smtp.example",
-                ["Email:From"] = "Sheaf <no-reply@example.com>"
+                ["Email:From"] = "Sheaf <no-reply@example.com>",
+                ["Email:WebAppUrl"] = "https://client.example"
             };
             if (configureOrigins)
             {

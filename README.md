@@ -102,9 +102,44 @@ message instead. Outside Development and Testing, startup requires:
 | `Email:Smtp:Port` | Default 587 |
 | `Email:Smtp:EnableSsl` | Default true, and must stay true. Port 465 uses TLS from the start; other ports require STARTTLS |
 | `Email:Smtp:UserName`, `Email:Smtp:Password` | Optional |
+| `Email:WebAppUrl` | Required: the web app's https address, e.g. `https://app.example.org`, which links in emails open. The AppHost sets it locally |
 
 The `AccountEmailVerification` migration marks every existing account unverified and
 ends existing sessions, since registration used to confirm emails without sending anything.
+
+### Invitations
+
+An Admin invites the person behind a Person record with
+`POST /api/church/people/{personId}/invitations`, giving an email and a role up to their own.
+The web app fills in `Person.Email`, and the Admin can change it. The email links to
+`/invitations/accept?church={churchId}#token={token}` in the web app. The token is 32 random
+bytes, and only its SHA-256 hash is stored. It sits in the URL fragment, so browsers never
+send it to a server or in a Referer header. The email names the church, the role and the
+inviter, and nothing from the Person record. An invitation works once and expires after 7
+days. A new one for the same Person revokes the open one, and a unique index keeps each Person
+to one open invitation even when two Admins invite at once. Merged and inactive people can't
+be invited, and merging revokes the duplicate's open invitation.
+
+`POST /api/invitations/preview` shows a link's church, role, address and status without
+signing in. `POST /api/invitations/accept` needs a signed-in, verified account whose email is
+the invited address. In one save it creates the account's membership (or raises its role,
+never lowering it), sets `Person.UserId`, and records the acceptance. The session then
+switches to that church, as a church switch does. Accepting fails, and changes nothing, when
+the Person is already linked to another account or the account is linked to another Person in
+that church, so an Admin can decide what's right. It also fails when the Person was made
+inactive or the Admin who sent the invitation is no longer an Admin, so a pending invitation
+can't hand out access its sender has lost. Accepting again with the same account only
+selects the church.
+
+Admins list invitations with `GET /api/church/invitations` (optionally `?personId=`) and
+revoke pending ones with `POST /api/church/invitations/{id}/revoke`. The invitation row is the
+audit record: who invited and when, who revoked it and when, and when it was accepted. Only
+the invited address can accept, so that address is who accepted. Problem types are listed in
+`InvitationProblems`.
+
+Accepting selects the invitation's church for the request before the account is a member, so
+`InvitationAcceptance` is a second audited caller of the tenant initializer, next to
+`ChurchAccessService`.
 
 ### Authentication request security
 
@@ -253,10 +288,10 @@ in a stable order: pass `limit` (1–200, default 50) and `offset`, and read the
 from `nextOffset`, which is null on the last page.
 
 Leadership belongs to a Person, not a separate account access assignment. The optional
-`Person.UserId` is only a future signup-link placeholder: non-null links are unique
-per `(ChurchId, UserId)`. No API creates links, invitations, claims, or email/name
-matches. **Leader access is not operational until signup integration creates an
-explicit link.** Unlinked leaders fail closed for scoped resources. Access additionally
+`Person.UserId` links a Person to an account. Non-null links are unique per
+`(ChurchId, UserId)`. Only accepting an Admin's invitation creates a link (see
+Invitations); nothing links people by matching emails or names. Unlinked leaders fail
+closed for scoped resources. Access additionally
 requires the account's persisted membership in that same church; a link alone or a
 link in another church never grants access. Existing account/church role lifecycle
 and cookie switching remain unchanged.

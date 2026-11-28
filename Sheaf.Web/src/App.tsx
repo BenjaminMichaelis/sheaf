@@ -14,6 +14,8 @@ import Register from './pages/Register'
 import VerifyEmail from './pages/VerifyEmail'
 import ForgotPassword from './pages/ForgotPassword'
 import Account from './pages/Account'
+import AcceptInvitation from './pages/AcceptInvitation'
+import Invitations from './pages/Invitations'
 import GroupMeetings from './pages/GroupMeetings'
 import Meeting from './pages/Meeting'
 import Person from './pages/Person'
@@ -32,6 +34,7 @@ function App() {
                 <Route path="register" element={<Register />} />
                 <Route path="verify-email" element={<VerifyEmail />} />
                 <Route path="forgot-password" element={<ForgotPassword />} />
+                <Route path="invitations/accept" element={<AcceptInvitation />} />
                 <Route
                   path="account"
                   element={
@@ -77,6 +80,14 @@ function App() {
                   element={
                     <ProtectedRoute requireChurch>
                       <Person />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="invitations"
+                  element={
+                    <ProtectedRoute requireChurch>
+                      <Invitations />
                     </ProtectedRoute>
                   }
                 />
