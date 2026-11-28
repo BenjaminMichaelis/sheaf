@@ -11,6 +11,9 @@ import Groups from './pages/Groups'
 import Home from './pages/Home'
 import Login from './pages/Login'
 import Register from './pages/Register'
+import VerifyEmail from './pages/VerifyEmail'
+import ForgotPassword from './pages/ForgotPassword'
+import Account from './pages/Account'
 import GroupMeetings from './pages/GroupMeetings'
 import Meeting from './pages/Meeting'
 import Person from './pages/Person'
@@ -27,6 +30,16 @@ function App() {
                 <Route index element={<Home />} />
                 <Route path="login" element={<Login />} />
                 <Route path="register" element={<Register />} />
+                <Route path="verify-email" element={<VerifyEmail />} />
+                <Route path="forgot-password" element={<ForgotPassword />} />
+                <Route
+                  path="account"
+                  element={
+                    <ProtectedRoute>
+                      <Account />
+                    </ProtectedRoute>
+                  }
+                />
                 <Route
                   path="groups"
                   element={
