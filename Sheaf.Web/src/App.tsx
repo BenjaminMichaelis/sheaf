@@ -14,6 +14,9 @@ import Register from './pages/Register'
 import VerifyEmail from './pages/VerifyEmail'
 import ForgotPassword from './pages/ForgotPassword'
 import Account from './pages/Account'
+import GroupMeetings from './pages/GroupMeetings'
+import Meeting from './pages/Meeting'
+import Person from './pages/Person'
 import TakeAttendance from './pages/TakeAttendance'
 
 function App() {
@@ -46,10 +49,34 @@ function App() {
                   }
                 />
                 <Route
+                  path="groups/:groupId"
+                  element={
+                    <ProtectedRoute requireChurch>
+                      <GroupMeetings />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
                   path="groups/:groupId/attendance"
                   element={
                     <ProtectedRoute requireChurch>
                       <TakeAttendance />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="groups/:groupId/meetings/:sessionId"
+                  element={
+                    <ProtectedRoute requireChurch>
+                      <Meeting />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="people/:personId"
+                  element={
+                    <ProtectedRoute requireChurch>
+                      <Person />
                     </ProtectedRoute>
                   }
                 />
