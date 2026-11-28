@@ -10,6 +10,7 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Time.Testing;
 using Microsoft.Net.Http.Headers;
 
 using Sheaf.Data;
@@ -25,7 +26,7 @@ public class IdentityRequestSecurityTests : WebApplicationTest<ApiWebApplication
 {
     private const string Password = "Security-test-Password1!";
     private const string CookieName = "__Host-sheaf";
-    private readonly AdjustableTimeProvider _time = new();
+    private readonly FakeTimeProvider _time = TestClock.Create();
 
     protected override void ConfigureTestServices(IServiceCollection services)
     {
@@ -58,7 +59,7 @@ public class IdentityRequestSecurityTests : WebApplicationTest<ApiWebApplication
                 ?? throw new InvalidOperationException("The test account was not persisted.");
             await Assert.That(await manager.IsLockedOutAsync(stored)).IsTrue();
             DateTimeOffset until = await Assert.That(await manager.GetLockoutEndDateAsync(stored)).IsNotNull();
-            await Assert.That(until - DateTimeOffset.UtcNow).IsBetween(TimeSpan.FromMinutes(4), TimeSpan.FromMinutes(5));
+            await Assert.That(until - _time.GetUtcNow()).IsEqualTo(TimeSpan.FromMinutes(5));
         });
 
         using HttpResponseMessage correctPassword = await client.PostAsJsonAsync("/api/auth/login",
@@ -69,6 +70,27 @@ public class IdentityRequestSecurityTests : WebApplicationTest<ApiWebApplication
         await Assert.That(unknownAccount.StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
         await Assert.That(await correctPassword.Content.ReadAsStringAsync()).IsEqualTo(await unknownAccount.Content.ReadAsStringAsync());
         await Assert.That(correctPassword.Headers.Contains(HeaderNames.SetCookie)).IsFalse();
+    }
+
+    [Test]
+    public async Task Login_AfterLockoutPeriodPasses_SignsIn()
+    {
+        ApplicationUser user = await CreateUserAsync();
+        string email = user.Email ?? throw new InvalidOperationException("User has no email.");
+        using HttpClient client = CreateClient();
+        for (int attempt = 0; attempt < 5; attempt++)
+        {
+            using HttpResponseMessage response = await client.PostAsJsonAsync("/api/auth/login", new LoginRequest(email, "wrong-password"));
+            await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
+        }
+
+        _time.Advance(TimeSpan.FromMinutes(5) - TimeSpan.FromSeconds(1));
+        using HttpResponseMessage stillLocked = await client.PostAsJsonAsync("/api/auth/login", new LoginRequest(email, Password));
+        await Assert.That(stillLocked.StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
+
+        _time.Advance(TimeSpan.FromSeconds(2));
+        using HttpResponseMessage unlocked = await client.PostAsJsonAsync("/api/auth/login", new LoginRequest(email, Password));
+        await Assert.That(unlocked.StatusCode).IsEqualTo(HttpStatusCode.OK);
     }
 
     [Test]
@@ -142,10 +164,4 @@ public class IdentityRequestSecurityTests : WebApplicationTest<ApiWebApplication
             ?? throw new InvalidOperationException("The Identity cookie could not be unprotected.");
     }
 
-    private sealed class AdjustableTimeProvider : TimeProvider
-    {
-        private DateTimeOffset _now = DateTimeOffset.UtcNow;
-        public override DateTimeOffset GetUtcNow() => _now;
-        public void Advance(TimeSpan elapsed) => _now += elapsed;
-    }
 }

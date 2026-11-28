@@ -23,8 +23,14 @@ public sealed class FakePlanningCenter : HttpMessageHandler
     private readonly ConcurrentDictionary<string, ConcurrentQueue<Func<Task<HttpResponseMessage>>>> _overrides = new();
     private readonly RSA _rsa = RSA.Create(2048);
     private readonly RsaSecurityKey _signingKey;
+    private readonly TimeProvider _clock;
 
-    public FakePlanningCenter() => _signingKey = new RsaSecurityKey(_rsa) { KeyId = "test-key" };
+    /// <param name="clock">The clock the app under test uses, so id tokens are issued at the app's "now".</param>
+    public FakePlanningCenter(TimeProvider clock)
+    {
+        _clock = clock;
+        _signingKey = new RsaSecurityKey(_rsa) { KeyId = "test-key" };
+    }
 
     public sealed record Request(HttpMethod Method, string Path, IReadOnlyDictionary<string, string> Form, string? Authorization);
 
@@ -85,7 +91,7 @@ public sealed class FakePlanningCenter : HttpMessageHandler
     /// <summary>An id token shaped like Planning Center's documented one, with its organization id as a number.</summary>
     private string IdToken()
     {
-        DateTime now = DateTime.UtcNow;
+        DateTime now = _clock.GetUtcNow().UtcDateTime;
         Dictionary<string, object> claims = new()
         {
             ["sub"] = PersonId,

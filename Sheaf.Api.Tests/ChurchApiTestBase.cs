@@ -11,6 +11,7 @@ using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Time.Testing;
 using Microsoft.Net.Http.Headers;
 
 using Sheaf.Core.Tests;
@@ -45,7 +46,7 @@ public abstract class ChurchApiTestBase : WebApplicationTest<ApiWebApplicationFa
     [ClassDataSource<SqlServerFixture>(Shared = SharedType.PerAssembly)]
     public required SqlServerFixture Sql { get; init; }
 
-    protected ControlledTimeProvider Time { get; } = new();
+    protected FakeTimeProvider Time { get; } = TestClock.Create();
 
     protected override async Task SetupAsync()
     {
@@ -216,14 +217,6 @@ public abstract class ChurchApiTestBase : WebApplicationTest<ApiWebApplicationFa
         var similar = await ExtensionAsync(await ReadConfirmationAsync(response), "similarPeople");
         return similar.Deserialize<SimilarPeopleResponse[]>(JsonSerializerOptions.Web)
             ?? throw new InvalidOperationException("Missing similar people.");
-    }
-
-    /// <summary>A whole-second clock that tests advance explicitly.</summary>
-    protected sealed class ControlledTimeProvider : TimeProvider
-    {
-        private long _utcTicks = DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.ToUnixTimeSeconds()).UtcTicks;
-        public override DateTimeOffset GetUtcNow() => new(Interlocked.Read(ref _utcTicks), TimeSpan.Zero);
-        public void Advance(TimeSpan interval) => Interlocked.Add(ref _utcTicks, interval.Ticks);
     }
 
     protected static DefaultHttpContext CreateHttpContext(IServiceProvider services)
