@@ -127,12 +127,12 @@ export default function VerifyEmail() {
             fullWidth
             size="large"
             sx={{ mt: 3 }}
-            disabled={loading}
+            loading={loading}
             data-testid="verify-button"
           >
-            {loading ? 'Verifying...' : 'Verify'}
+            Verify
           </Button>
-          <Button fullWidth sx={{ mt: 1 }} onClick={handleResend} disabled={resending} data-testid="resend-button">
+          <Button fullWidth sx={{ mt: 1 }} onClick={handleResend} loading={resending} data-testid="resend-button">
             Send a new code
           </Button>
           {knowsCredentials && (
