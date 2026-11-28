@@ -1,24 +1,24 @@
 import { useState, type ReactNode } from 'react'
 import { NavLink, Outlet, useMatch, useNavigate } from 'react-router-dom'
-import {
-  AppBar,
-  Box,
-  Button,
-  Container,
-  Divider,
-  Drawer,
-  IconButton,
-  Link,
-  List,
-  ListItemButton,
-  ListItemIcon,
-  ListItemText,
-  Toolbar,
-  Typography,
-  useMediaQuery,
-  useTheme as useMuiTheme,
-} from '@mui/material'
-import { Groups as GroupsIcon, Home as HomeIcon, Menu as MenuIcon } from '@mui/icons-material'
+import AppBar from '@mui/material/AppBar'
+import Box from '@mui/material/Box'
+import Button from '@mui/material/Button'
+import Container from '@mui/material/Container'
+import Divider from '@mui/material/Divider'
+import Drawer from '@mui/material/Drawer'
+import IconButton from '@mui/material/IconButton'
+import Link from '@mui/material/Link'
+import List from '@mui/material/List'
+import ListItemButton from '@mui/material/ListItemButton'
+import ListItemIcon from '@mui/material/ListItemIcon'
+import ListItemText from '@mui/material/ListItemText'
+import Toolbar from '@mui/material/Toolbar'
+import Typography from '@mui/material/Typography'
+import useMediaQuery from '@mui/material/useMediaQuery'
+import { useTheme as useMuiTheme } from '@mui/material/styles'
+import GroupsIcon from '@mui/icons-material/Groups'
+import HomeIcon from '@mui/icons-material/Home'
+import MenuIcon from '@mui/icons-material/Menu'
 import { useAuth } from '@/contexts/AuthContext'
 import { useChurch } from '@/contexts/ChurchContext'
 import ChurchConflictDialog from './ChurchConflictDialog'
@@ -95,7 +95,7 @@ export default function Layout() {
 
           {user?.isAuthenticated ? (
             <>
-              <Button color="inherit" onClick={() => navigate('/account')}>
+              <Button color="inherit" href="/account">
                 Account
               </Button>
               <Button color="inherit" onClick={handleLogout}>

@@ -25,6 +25,18 @@ export default tseslint.config(
         'warn',
         { allowConstantExport: true },
       ],
+      // Path imports keep dev startup and rebuilds fast (mui.com/material-ui/guides/minimizing-bundle-size).
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              regex: '^@mui/[^/]+$',
+              message: "Import from the component's path, e.g. '@mui/material/Button', not the package barrel.",
+            },
+          ],
+        },
+      ],
     },
   },
 )

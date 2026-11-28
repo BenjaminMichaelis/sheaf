@@ -1,4 +1,7 @@
-import { Box, Button, TextField, Typography } from '@mui/material'
+import Box from '@mui/material/Box'
+import Button from '@mui/material/Button'
+import TextField from '@mui/material/TextField'
+import Typography from '@mui/material/Typography'
 
 /** Most characters a meeting description may have, matching the API. */
 const MAX_DESCRIPTION_LENGTH = 2000
