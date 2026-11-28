@@ -686,7 +686,7 @@ public class TrackerTests : ChurchApiTestBase
     }
 
     [Test]
-    public async Task Assignments_AddListAndEndPeopleWithAndWithoutLastNames_NameEachPerson()
+    public async Task GetAssignments_PeopleAddedAndEndedWithAndWithoutLastNames_NamesEachPerson()
     {
         var user = await CreateUserAsync();
         var membership = await AddMembershipAsync(user, ChurchMembershipRole.Staff);
@@ -720,8 +720,8 @@ public class TrackerTests : ChurchApiTestBase
         var now = Time.GetUtcNow();
         var active = new Group { Name = "Active", StartsAt = now.AddDays(-30) };
         var ended = new Group { Name = "Ended", StartsAt = now.AddDays(-30), EndsAt = now.AddDays(-2) };
-        // Created out of name order, so the list's order comes from sorting by name.
-        var zed = new Person { FirstName = "Zed", LastName = "Leader" };
+        // Created out of name order, and with last names in a different order, so the list's order comes from sorting by name.
+        var zed = new Person { FirstName = "Zed", LastName = "Abbot" };
         var amy = new Person { FirstName = "Amy" };
         var ben = new Person { FirstName = "Ben", LastName = "Leader" };
         var past = new Person { FirstName = "Past", LastName = "Leader" };
@@ -750,7 +750,7 @@ public class TrackerTests : ChurchApiTestBase
 
         var groups = (await TrackerReadAsync<PagedResponse<GroupListItemResponse>>(list)).Items;
         await Assert.That(groups.Single(g => g.Id == active.Id).Leaders).IsEquivalentTo(
-            [new SessionPersonResponse(amy.Id, "Amy"), new SessionPersonResponse(ben.Id, "Ben Leader"), new SessionPersonResponse(zed.Id, "Zed Leader")],
+            [new SessionPersonResponse(amy.Id, "Amy"), new SessionPersonResponse(ben.Id, "Ben Leader"), new SessionPersonResponse(zed.Id, "Zed Abbot")],
             TUnit.Assertions.Enums.CollectionOrdering.Matching);
         await Assert.That(groups.Single(g => g.Id == ended.Id).Leaders).IsEmpty();
     }
