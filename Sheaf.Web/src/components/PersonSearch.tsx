@@ -36,8 +36,9 @@ export default function PersonSearch({ churchId, label, onPick, onCreate }: Pers
   const name = useDebouncedValue(typed, SEARCH_DELAY_MS)
   const lookup = useQuery(peopleLookupQuery(churchId, name))
 
-  // Only results for exactly what is typed are offered, so a match for an earlier name can never be picked. Results
-  // already shown stay while they refresh in the background, so the list (and what is highlighted) doesn't change.
+  // Only results for exactly what is typed are offered, so a match for an earlier name can never be picked. Results shown
+  // stay while they refresh in the background, so the list (and what is highlighted) doesn't change under the user;
+  // lookups aren't kept once off screen (see peopleLookupQuery), so these are always this box's own.
   const searching = typed.length >= LOOKUP_MIN_LENGTH && (name !== typed || lookup.isLoading)
   const matches = typed.length >= LOOKUP_MIN_LENGTH && name === typed ? (lookup.data ?? []) : []
   // Create joins once the search is done, so a quick Enter can't create someone who is about to be found. It is left out
