@@ -1,5 +1,5 @@
 import { Route, Routes } from 'react-router-dom'
-import { screen, within } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import type { components } from '@/api/schema'
 import { CONFIRMATION_REQUIRED_PROBLEM_TYPE, type ConfirmationReasons } from '@/services/apiClient'
@@ -94,8 +94,12 @@ function renderAttendance() {
 const saveButton = () => screen.findByRole('button', { name: 'Save attendance' })
 const nameBox = () => screen.findByRole('combobox', { name: 'Find or add a person' })
 
-/** "Create new person", offered once the search for the typed name has finished. */
-const createOption = () => screen.findByRole('option', { name: /Create new person/ })
+/** "Create new person", once the search for the typed name has finished (it can't be chosen while searching). */
+async function createOption() {
+  await waitFor(() => expect(screen.getByRole('option', { name: /Create new person/ })).toHaveAttribute('aria-disabled', 'false'))
+
+  return screen.getByRole('option', { name: /Create new person/ })
+}
 
 describe('TakeAttendance', () => {
   it('TakeAttendance_TickRosterAndSave_RecordsChurchDateAndOpensTheGroup', async () => {
@@ -154,10 +158,13 @@ describe('TakeAttendance', () => {
   })
 
   it('TakeAttendance_EnterBeforeSearchFinishes_DoesNotCreateSomeoneWhoMayBeFound', async () => {
-    mockAttendanceApi({ lookup: () => new Promise<Response>(() => {}) })
+    const { searched } = mockAttendanceApi({ lookup: () => new Promise<Response>(() => {}) })
     const { user } = renderAttendance()
 
+    // Both before the search is sent and while it is under way.
     await user.type(await nameBox(), 'Zoe Visitor{Enter}')
+    await waitFor(() => expect(searched).toContain('Zoe Visitor'))
+    await user.keyboard('{Enter}')
 
     expect(screen.queryByRole('dialog', { name: 'New person' })).not.toBeInTheDocument()
   })
@@ -171,7 +178,27 @@ describe('TakeAttendance', () => {
     await createOption()
     await user.keyboard('{Enter}')
 
-    expect(await screen.findByRole('dialog', { name: 'New person' })).toBeInTheDocument()
+    expect(within(await screen.findByRole('dialog', { name: 'New person' })).getByLabelText(/Name/)).toHaveValue('Nina Newcomer')
+  })
+
+  it('TakeAttendance_EnterOnCreateWhileResultsRefresh_CreatesRatherThanPickingAMatch', async () => {
+    const { searched } = mockAttendanceApi({
+      // The first search answers at once; a refresh of it is still under way when Enter is pressed.
+      lookup: () => (searched.length === 1 ? json([zoe]) : new Promise<Response>(() => {})),
+    })
+
+    const { user, queryClient } = renderAttendance()
+
+    await user.type(await nameBox(), 'Zoey')
+    await createOption()
+    await user.keyboard('{ArrowDown}')
+    // Results can refresh in the background, for example when the window regains focus.
+    void queryClient.invalidateQueries({ predicate: query => query.queryKey.includes('lookup') })
+    await waitFor(() => expect(searched).toHaveLength(2))
+    await user.keyboard('{Enter}')
+
+    expect(within(await screen.findByRole('dialog', { name: 'New person' })).getByLabelText(/Name/)).toHaveValue('Zoey')
+    expect(screen.queryByRole('list', { name: 'Also came' })).not.toBeInTheDocument()
   })
 
   it('TakeAttendance_EnterInEmptyNameBox_DoesNotSave', async () => {
