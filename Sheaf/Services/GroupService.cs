@@ -58,10 +58,14 @@ public sealed class GroupService(ApplicationDbContext db, TrackerScope scope) : 
     {
         var actor = await scope.ActorAsync(ct);
         var groups = await scope.Groups(actor, GroupPermission.View).OrderBy(g => g.Name).ThenBy(g => g.Id).PageAsync(page, ct);
+        if (groups.Items.Length == 0)
+            return new([], groups.NextOffset);
         var ids = groups.Items.Select(g => g.Id).ToArray();
         var now = scope.Now;
-        var leaders = (await db.GroupAssignments
-                .Where(a => ids.Contains(a.GroupId) && a.Role == GroupRole.Leader && a.StartsAt <= now && (a.EndsAt == null || a.EndsAt > now))
+        // Ending a group leaves its assignments open, so a leader is current only while the group is active too.
+        var active = db.Groups.ActiveAt(now).Where(g => ids.Contains(g.Id)).Select(g => g.Id);
+        var leaders = (await db.GroupAssignments.CurrentAt(now)
+                .Where(a => active.Contains(a.GroupId) && a.Role == GroupRole.Leader)
                 .Join(db.People, a => a.PersonId, p => p.Id, (a, p) => new { a.GroupId, Person = p })
                 .OrderBy(x => x.Person.FirstName).ThenBy(x => x.Person.LastName).ThenBy(x => x.Person.Id)
                 .Select(x => new

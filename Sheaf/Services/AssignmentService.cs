@@ -33,8 +33,14 @@ public sealed class AssignmentService(ApplicationDbContext db, TrackerScope scop
                 x.Person.FirstName + (x.Person.LastName == null ? string.Empty : " " + x.Person.LastName),
                 x.Assignment.Role, x.Assignment.StartsAt, x.Assignment.EndsAt));
 
-    private Task<AssignmentResponse> ResponseAsync(Guid assignmentId, CancellationToken ct) =>
-        Responses(db.GroupAssignments.Where(a => a.Id == assignmentId)).SingleAsync(ct);
+    private static AssignmentResponse Response(GroupAssignment a, string personName) =>
+        new(a.Id, a.PersonId, personName, a.Role, a.StartsAt, a.EndsAt);
+
+    /// <summary>The person's name, read before a write so its response needs no second query; null when there is no such person.</summary>
+    private Task<string?> NameAsync(Guid personId, CancellationToken ct) =>
+        db.People.Where(p => p.Id == personId)
+            .Select(p => p.FirstName + (p.LastName == null ? string.Empty : " " + p.LastName))
+            .SingleOrDefaultAsync(ct);
 
     /// <summary>Leader writes are already limited to managers on their endpoints; Member writes need the group permission.</summary>
     private static GroupPermission WritePermission(GroupRole role) =>
@@ -58,7 +64,7 @@ public sealed class AssignmentService(ApplicationDbContext db, TrackerScope scop
         var (actor, group) = await scope.GroupAsync(groupId, WritePermission(role), ct);
         if (group.EndsAt != null)
             throw Conflict();
-        if (request.StartsAt < group.StartsAt || !await db.People.AnyAsync(p => p.Id == request.PersonId, ct))
+        if (request.StartsAt < group.StartsAt || await NameAsync(request.PersonId, ct) is not { } name)
             throw Invalid();
         // Assigning someone grants the actor access to their profile, so non-Staff may only assign people they can already see.
         if (!await scope.People(actor).AnyAsync(p => p.Id == request.PersonId, ct))
@@ -70,7 +76,7 @@ public sealed class AssignmentService(ApplicationDbContext db, TrackerScope scop
         var assignment = new GroupAssignment { GroupId = groupId, PersonId = request.PersonId, Role = role, StartsAt = request.StartsAt };
         db.GroupAssignments.Add(assignment);
         await scope.SaveAsync(ct);
-        return await ResponseAsync(assignment.Id, ct);
+        return Response(assignment, name);
     }
 
     public async Task<AssignmentResponse> EndAssignmentAsync(Guid groupId, Guid assignmentId, EndRequest request, GroupRole role, CancellationToken ct)
@@ -82,10 +88,11 @@ public sealed class AssignmentService(ApplicationDbContext db, TrackerScope scop
             .SingleOrDefaultAsync(a => a.Id == assignmentId && a.GroupId == groupId && a.Role == role, ct) ?? throw Missing();
         if (assignment.EndsAt != null || request.EndsAt < assignment.StartsAt)
             throw Invalid();
+        var name = await NameAsync(assignment.PersonId, ct) ?? throw Missing();
         group.Version = Guid.NewGuid();
         assignment.EndsAt = request.EndsAt;
         await scope.SaveAsync(ct);
-        return await ResponseAsync(assignment.Id, ct);
+        return Response(assignment, name);
     }
 
     public async Task<AssignmentResponse> ChangeRoleAsync(Guid groupId, Guid assignmentId, RoleChangeRequest request, CancellationToken ct)
@@ -98,19 +105,20 @@ public sealed class AssignmentService(ApplicationDbContext db, TrackerScope scop
         if (!Enum.IsDefined(request.Role) || request.Role == current.Role
             || current.EndsAt != null || request.StartsAt < current.StartsAt)
             throw Invalid();
+        var name = await NameAsync(current.PersonId, ct) ?? throw Missing();
         group.Version = Guid.NewGuid();
         // A change from the moment the assignment began leaves no time in the old role worth keeping.
         if (request.StartsAt == current.StartsAt)
         {
             current.Role = request.Role;
             await scope.SaveAsync(ct);
-            return await ResponseAsync(current.Id, ct);
+            return Response(current, name);
         }
         current.EndsAt = request.StartsAt;
         var next = new GroupAssignment { GroupId = groupId, PersonId = current.PersonId, Role = request.Role, StartsAt = request.StartsAt };
         db.GroupAssignments.Add(next);
         await scope.SaveAsync(ct);
-        return await ResponseAsync(next.Id, ct);
+        return Response(next, name);
     }
 
     /// <summary>Whether the person has an assignment in the group that is still open at, or ends after, <paramref name="startsAt"/>.</summary>

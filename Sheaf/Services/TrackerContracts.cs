@@ -87,7 +87,7 @@ public sealed record GroupRequest(string Name, DateTimeOffset StartsAt, Guid? Gr
 /// <summary>A retained group and its lifecycle. Its version also changes when assignments are added or ended.</summary>
 public sealed record GroupResponse(Guid Id, string Name, DateTimeOffset StartsAt, DateTimeOffset? EndsAt, Guid? GroupTypeId, Guid Version) : IVersioned;
 /// <summary>A group in the groups list: its lifecycle and who leads it now.</summary>
-/// <param name="Leaders">Its current leaders by name, in name order; none once the group has ended.</param>
+/// <param name="Leaders">Its current leaders by name, in name order; none unless the group is active.</param>
 public sealed record GroupListItemResponse(Guid Id, string Name, DateTimeOffset StartsAt, DateTimeOffset? EndsAt, Guid? GroupTypeId,
     SessionPersonResponse[] Leaders, Guid Version) : IVersioned;
 /// <summary>Adds a person who is not already in the group, in the role the route names, from <paramref name="StartsAt"/>.</summary>

@@ -686,7 +686,7 @@ public class TrackerTests : ChurchApiTestBase
     }
 
     [Test]
-    public async Task GetAssignments_PeopleWithAndWithoutLastNames_NamesEachPerson()
+    public async Task Assignments_AddListAndEndPeopleWithAndWithoutLastNames_NameEachPerson()
     {
         var user = await CreateUserAsync();
         var membership = await AddMembershipAsync(user, ChurchMembershipRole.Staff);
@@ -704,35 +704,43 @@ public class TrackerTests : ChurchApiTestBase
 
         using var added = await TrackerRequestAsync(client, cookie, membership.ChurchId, HttpMethod.Post, $"/groups/{group.Id}/members", new AssignmentRequest(mia.Id, group.StartsAt.AddDays(1)));
         using var members = await TrackerRequestAsync(client, cookie, membership.ChurchId, HttpMethod.Get, $"/groups/{group.Id}/members");
+        var listed = (await TrackerReadAsync<PagedResponse<AssignmentResponse>>(members)).Items;
+        using var left = await TrackerRequestAsync(client, cookie, membership.ChurchId, HttpMethod.Post, $"/groups/{group.Id}/members/{listed.Single(a => a.PersonId == max.Id).Id}/end", new EndRequest(group.StartsAt.AddDays(2)));
 
         await Assert.That((await TrackerReadAsync<AssignmentResponse>(added, HttpStatusCode.Created)).PersonName).IsEqualTo("Mia");
-        await Assert.That((await TrackerReadAsync<PagedResponse<AssignmentResponse>>(members)).Items.Select(a => (a.PersonId, a.PersonName)))
-            .IsEquivalentTo([(max.Id, "Max Member"), (mia.Id, "Mia")]);
+        await Assert.That(listed.Select(a => (a.PersonId, a.PersonName))).IsEquivalentTo([(max.Id, "Max Member"), (mia.Id, "Mia")]);
+        await Assert.That((await TrackerReadAsync<AssignmentResponse>(left)).PersonName).IsEqualTo("Max Member");
     }
 
     [Test]
-    public async Task GetGroups_LeadersPastPresentAndFuture_ListsOnlyCurrentLeadersByName()
+    public async Task GetGroups_LeadersOverTimeAndAnEndedGroup_ListsOnlyCurrentLeadersOfActiveGroupsInNameOrder()
     {
         var user = await CreateUserAsync();
         var membership = await AddMembershipAsync(user, ChurchMembershipRole.Staff);
         var now = Time.GetUtcNow();
         var active = new Group { Name = "Active", StartsAt = now.AddDays(-30) };
         var ended = new Group { Name = "Ended", StartsAt = now.AddDays(-30), EndsAt = now.AddDays(-2) };
+        // Created out of name order, so the list's order comes from sorting by name.
         var zed = new Person { FirstName = "Zed", LastName = "Leader" };
         var amy = new Person { FirstName = "Amy" };
+        var ben = new Person { FirstName = "Ben", LastName = "Leader" };
         var past = new Person { FirstName = "Past", LastName = "Leader" };
+        var leavingNow = new Person { FirstName = "Leaving", LastName = "Now" };
         var future = new Person { FirstName = "Future", LastName = "Leader" };
         var member = new Person { FirstName = "Max", LastName = "Member" };
         await InChurchAsync(membership.ChurchId, async db =>
         {
-            db.AddRange(active, ended, zed, amy, past, future, member);
+            db.AddRange(active, ended, zed, amy, ben, past, leavingNow, future, member);
             db.GroupAssignments.AddRange(
                 new GroupAssignment { GroupId = active.Id, PersonId = zed.Id, Role = GroupRole.Leader, StartsAt = active.StartsAt },
                 new GroupAssignment { GroupId = active.Id, PersonId = amy.Id, Role = GroupRole.Leader, StartsAt = now.AddDays(-1), EndsAt = now.AddDays(5) },
+                new GroupAssignment { GroupId = active.Id, PersonId = ben.Id, Role = GroupRole.Leader, StartsAt = now },
                 new GroupAssignment { GroupId = active.Id, PersonId = past.Id, Role = GroupRole.Leader, StartsAt = active.StartsAt, EndsAt = now.AddDays(-1) },
+                new GroupAssignment { GroupId = active.Id, PersonId = leavingNow.Id, Role = GroupRole.Leader, StartsAt = active.StartsAt, EndsAt = now },
                 new GroupAssignment { GroupId = active.Id, PersonId = future.Id, Role = GroupRole.Leader, StartsAt = now.AddDays(1) },
                 new GroupAssignment { GroupId = active.Id, PersonId = member.Id, Role = GroupRole.Member, StartsAt = active.StartsAt },
-                new GroupAssignment { GroupId = ended.Id, PersonId = zed.Id, Role = GroupRole.Leader, StartsAt = ended.StartsAt, EndsAt = ended.EndsAt });
+                // Ending a group leaves its assignments open.
+                new GroupAssignment { GroupId = ended.Id, PersonId = zed.Id, Role = GroupRole.Leader, StartsAt = ended.StartsAt });
             await db.SaveChangesAsync();
         });
         using var client = CreateClient();
@@ -741,9 +749,40 @@ public class TrackerTests : ChurchApiTestBase
         using var list = await TrackerRequestAsync(client, cookie, membership.ChurchId, HttpMethod.Get, "/groups");
 
         var groups = (await TrackerReadAsync<PagedResponse<GroupListItemResponse>>(list)).Items;
-        await Assert.That(groups.Single(g => g.Id == active.Id).Leaders)
-            .IsEquivalentTo([new SessionPersonResponse(amy.Id, "Amy"), new SessionPersonResponse(zed.Id, "Zed Leader")], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+        await Assert.That(groups.Single(g => g.Id == active.Id).Leaders).IsEquivalentTo(
+            [new SessionPersonResponse(amy.Id, "Amy"), new SessionPersonResponse(ben.Id, "Ben Leader"), new SessionPersonResponse(zed.Id, "Zed Leader")],
+            TUnit.Assertions.Enums.CollectionOrdering.Matching);
         await Assert.That(groups.Single(g => g.Id == ended.Id).Leaders).IsEmpty();
+    }
+
+    [Test]
+    public async Task GetGroups_Leader_ListsOwnGroupWithItsCoLeaders()
+    {
+        var user = await CreateUserAsync();
+        var membership = await AddMembershipAsync(user);
+        var now = Time.GetUtcNow();
+        var own = new Group { Name = "Own", StartsAt = now.AddDays(-30) };
+        var other = new Group { Name = "Other", StartsAt = now.AddDays(-30) };
+        var lena = new Person { FirstName = "Lena", LastName = "Leader", UserId = user.Id };
+        var coLeader = new Person { FirstName = "Cole", LastName = "Leader" };
+        var otherLeader = new Person { FirstName = "Olga", LastName = "Leader" };
+        await InChurchAsync(membership.ChurchId, async db =>
+        {
+            db.AddRange(own, other, lena, coLeader, otherLeader);
+            db.GroupAssignments.AddRange(
+                new GroupAssignment { GroupId = own.Id, PersonId = lena.Id, Role = GroupRole.Leader, StartsAt = own.StartsAt },
+                new GroupAssignment { GroupId = own.Id, PersonId = coLeader.Id, Role = GroupRole.Leader, StartsAt = own.StartsAt },
+                new GroupAssignment { GroupId = other.Id, PersonId = otherLeader.Id, Role = GroupRole.Leader, StartsAt = other.StartsAt });
+            await db.SaveChangesAsync();
+        });
+        using var client = CreateClient();
+        var (_, cookie) = await LoginAsync(client, user);
+
+        using var list = await TrackerRequestAsync(client, cookie, membership.ChurchId, HttpMethod.Get, "/groups");
+
+        var group = (await TrackerReadAsync<PagedResponse<GroupListItemResponse>>(list)).Items.Single();
+        await Assert.That(group.Id).IsEqualTo(own.Id);
+        await Assert.That(group.Leaders.Select(l => l.Name)).IsEquivalentTo(["Cole Leader", "Lena Leader"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
     }
 
     [Test]
