@@ -296,6 +296,79 @@ public partial class AccountEmailTests : InMemoryApiTest
     }
 
     [Test]
+    public async Task VerifyUserTokenAsync_WrongCodesInARowAcrossNewCodes_RejectsRightCodeUntilCoolOffPasses()
+    {
+        // Issuing a new code must not reset the count of wrong ones (NIST SP 800-63-4 §3.1.3.2).
+        ApplicationUser created = await CreateUserAsync(confirmed: false);
+        bool duringCoolOff = true;
+        bool canIssueDuringCoolOff = true;
+        bool afterCoolOff = false;
+        await InScopeAsync(async services =>
+        {
+            UserManager<ApplicationUser> users = services.GetRequiredService<UserManager<ApplicationUser>>();
+            ApplicationUser user = await users.FindByIdAsync(created.Id) ?? throw new InvalidOperationException("Not stored.");
+            await GuessWrongAsync(users, user, EmailCodeTokenProvider.MaxConsecutiveFailures);
+
+            duringCoolOff = await VerifyConfirmationAsync(users, user, await users.GenerateEmailConfirmationTokenAsync(user));
+            canIssueDuringCoolOff = await services.GetRequiredService<EmailCodeTokenProvider>()
+                .CanIssueAsync(users, user, UserManager<ApplicationUser>.ConfirmEmailTokenPurpose);
+            Time.Advance(EmailCodeTokenProvider.FailureCoolOff);
+            afterCoolOff = await VerifyConfirmationAsync(users, user, await users.GenerateEmailConfirmationTokenAsync(user));
+        });
+
+        await Assert.That(duringCoolOff).IsFalse();
+        await Assert.That(canIssueDuringCoolOff).IsFalse();
+        await Assert.That(afterCoolOff).IsTrue();
+    }
+
+    [Test]
+    public async Task ValidateAsync_PasswordProvenCodeWhileCoolingOff_Accepted()
+    {
+        // Someone guessing at codes the owner never sees can't keep the owner, who knows the password, from verifying.
+        ApplicationUser created = await CreateUserAsync(confirmed: false);
+        bool canIssue = false;
+        bool accepted = false;
+        await InScopeAsync(async services =>
+        {
+            UserManager<ApplicationUser> users = services.GetRequiredService<UserManager<ApplicationUser>>();
+            EmailCodeTokenProvider codes = services.GetRequiredService<EmailCodeTokenProvider>();
+            ApplicationUser user = await users.FindByIdAsync(created.Id) ?? throw new InvalidOperationException("Not stored.");
+            const string purpose = UserManager<ApplicationUser>.ConfirmEmailTokenPurpose;
+            await GuessWrongAsync(users, user, EmailCodeTokenProvider.MaxConsecutiveFailures);
+
+            canIssue = await codes.CanIssueAsync(users, user, purpose, passwordProven: true);
+            string code = await codes.TryGenerateAsync(purpose, users, user, passwordProven: true)
+                ?? throw new InvalidOperationException("Not issued.");
+            accepted = await VerifyConfirmationAsync(users, user, code);
+        });
+
+        await Assert.That(canIssue).IsTrue();
+        await Assert.That(accepted).IsTrue();
+    }
+
+    [Test]
+    public async Task VerifyUserTokenAsync_RightCodeBetweenRunsOfWrongCodes_EndsTheRun()
+    {
+        ApplicationUser created = await CreateUserAsync(confirmed: false);
+        bool first = false;
+        bool second = false;
+        await InScopeAsync(async services =>
+        {
+            UserManager<ApplicationUser> users = services.GetRequiredService<UserManager<ApplicationUser>>();
+            ApplicationUser user = await users.FindByIdAsync(created.Id) ?? throw new InvalidOperationException("Not stored.");
+            const int belowLimit = EmailCodeTokenProvider.MaxConsecutiveFailures - 1;
+
+            await GuessWrongAsync(users, user, belowLimit);
+            first = await VerifyConfirmationAsync(users, user, await users.GenerateEmailConfirmationTokenAsync(user));
+            await GuessWrongAsync(users, user, belowLimit);
+            second = await VerifyConfirmationAsync(users, user, await users.GenerateEmailConfirmationTokenAsync(user));
+        });
+
+        await Assert.That(first).IsTrue();
+        await Assert.That(second).IsTrue();
+    }
+
+    [Test]
     public async Task Login_UnconfirmedWithCorrectPassword_Returns403ProblemAndEmailsCode()
     {
         using HttpClient client = CreateClient();
@@ -793,6 +866,27 @@ public partial class AccountEmailTests : InMemoryApiTest
         });
         Time.Advance(TimeSpan.FromMinutes(2));
     }
+
+    /// <summary>
+    /// Makes <paramref name="count"/> wrong confirmation guesses, issuing a fresh code whenever the current one has used
+    /// up its own guesses, so only the account-wide count can stop them.
+    /// </summary>
+    private static async Task GuessWrongAsync(UserManager<ApplicationUser> users, ApplicationUser user, int count)
+    {
+        string code = "";
+        for (int guess = 0; guess < count; guess++)
+        {
+            if (guess % EmailCodeTokenProvider.MaxFailures == 0)
+            {
+                code = await users.GenerateEmailConfirmationTokenAsync(user);
+            }
+            await Assert.That(await VerifyConfirmationAsync(users, user, WrongCode(code))).IsFalse();
+        }
+    }
+
+    private static Task<bool> VerifyConfirmationAsync(UserManager<ApplicationUser> users, ApplicationUser user, string code) =>
+        users.VerifyUserTokenAsync(user, users.Options.Tokens.EmailConfirmationTokenProvider,
+            UserManager<ApplicationUser>.ConfirmEmailTokenPurpose, code);
 
     private async Task<bool> CanIssueConfirmationAsync(ApplicationUser created)
     {
