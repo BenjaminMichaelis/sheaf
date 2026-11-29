@@ -96,12 +96,16 @@ export default function GroupRoster({ churchId, group, timeZoneId, groupWord, ma
 
   const day = (instant: string) => formatChurchDate(instant, timeZoneId)
 
-  const datesOf = (a: Assignment) => {
-    const started = Date.parse(a.startsAt) > now ? `Starts ${day(a.startsAt)}` : `Since ${day(a.startsAt)}`
+  const lastDayText = (a: Assignment) => {
     const end = endOf(a)
 
-    return end === null ? started : `${started}, last day ${formatDate(lastDayOf(end, timeZoneId))}`
+    return end === null ? '' : `, last day ${formatDate(lastDayOf(end, timeZoneId))}`
   }
+
+  const datesOf = (a: Assignment) => `${Date.parse(a.startsAt) > now ? 'Starts' : 'Since'} ${day(a.startsAt)}${lastDayText(a)}`
+
+  // Everyone under Past has started, so their line reads "Member since …".
+  const pastDatesOf = (a: Assignment) => `${a.role === 'Leader' ? 'Leader' : 'Member'} since ${day(a.startsAt)}${lastDayText(a)}`
 
   const open = (next: RosterAction, element: Element | null) => {
     opener.current = element instanceof HTMLElement ? element : null
@@ -174,7 +178,7 @@ export default function GroupRoster({ churchId, group, timeZoneId, groupWord, ma
       <PagedListFooter state={memberState} fetchNextPage={() => void members.fetchNextPage()} />
 
       {past.length > 0 && (
-        <RosterList title="Past" assignments={past} loaded empty="" datesOf={a => `${a.role === 'Leader' ? 'Leader' : 'Member'}, ${datesOf(a)}`} />
+        <RosterList title="Past" assignments={past} loaded empty="" datesOf={pastDatesOf} />
       )}
 
       <RosterDialog
@@ -183,8 +187,7 @@ export default function GroupRoster({ churchId, group, timeZoneId, groupWord, ma
         timeZoneId={timeZoneId}
         word={word}
         manageLeaders={manageLeaders}
-        past={past}
-        inGroup={all.flatMap(a => (isPast(a) ? [] : [a.personId]))}
+        stints={all}
         action={action}
         onClose={() => setAction(null)}
         onClosed={() => (opener.current?.isConnected ? opener.current : heading.current)?.focus()}
@@ -233,10 +236,8 @@ interface RosterDialogProps {
   timeZoneId: string
   word: string
   manageLeaders: boolean
-  /** Who has left, to explain an add refused because their earlier time overlaps. */
-  past: Assignment[]
-  /** Who is in the group now or will be, for whom an add is refused because they're already in it. */
-  inGroup: string[]
+  /** Everyone's time in the group, to explain an add refused because it overlaps. */
+  stints: Assignment[]
   action: RosterAction | null
   onClose: () => void
   /** Called once the dialog has finished closing, to put focus back. */
@@ -244,7 +245,7 @@ interface RosterDialogProps {
 }
 
 /** Why the API refused a roster change, in words about what to fix or what has changed. */
-function reasonFor(error: Error, action: RosterAction, group: Group, word: string, manageLeaders: boolean, past: Assignment[], inGroup: string[], timeZoneId: string) {
+function reasonFor(error: Error, action: RosterAction, group: Group, word: string, manageLeaders: boolean, stints: Assignment[], timeZoneId: string) {
   if (!(error instanceof ApiError)) return error.message
 
   // The API refuses an add that overlaps their time in it, and any add once the group has an end.
@@ -252,13 +253,19 @@ function reasonFor(error: Error, action: RosterAction, group: Group, word: strin
     // The refresh after a refusal shows whether the group was ended meanwhile, which comes first.
     if (group.endsAt !== null) return `${action.person.name} can't be added: this ${word} has ended.`
 
-    if (inGroup.includes(action.person.id)) return `${action.person.name} is already in this ${word}. To change their role, use the buttons beside their name.`
+    const theirs = stints.filter(a => a.personId === action.person.id)
 
-    const earlier = past.find(a => a.personId === action.person.id)?.endsAt
+    if (theirs.some(a => a.endsAt === null)) return `${action.person.name} is already in this ${word}. To change their role, use the buttons beside their name.`
 
-    return earlier
-      ? `${action.person.name} was in this ${word} until ${formatDate(lastDayOf(earlier, timeZoneId))}. Pick a day after that.`
-      : `${action.person.name} can't be added: this ${word} has ended.`
+    // With no open stint, the add overlaps their latest one, which may end today or later.
+    const latest = theirs.flatMap(a => (a.endsAt === null ? [] : [a.endsAt])).sort((a, b) => Date.parse(b) - Date.parse(a))[0]
+
+    // Their time in it may be on a page of the list not loaded yet.
+    if (latest === undefined) return `${action.person.name}'s time in this ${word} overlaps that day. Pick a later day.`
+
+    const verb = Date.parse(latest) > new Date().getTime() ? 'is' : 'was'
+
+    return `${action.person.name} ${verb} in this ${word} until ${formatDate(lastDayOf(latest, timeZoneId))}. Pick a day after that.`
   }
 
   if (action.kind === 'add' && error.status === 404 && !manageLeaders) return `You can add only people already in one of your ${word}s. Staff can add anyone.`
@@ -273,7 +280,7 @@ function reasonFor(error: Error, action: RosterAction, group: Group, word: strin
 }
 
 /** Confirms a roster change with the date it takes effect, then makes it. */
-function RosterDialog({ churchId, group, timeZoneId, word, manageLeaders, past, inGroup, action, onClose, onClosed }: RosterDialogProps) {
+function RosterDialog({ churchId, group, timeZoneId, word, manageLeaders, stints, action, onClose, onClosed }: RosterDialogProps) {
   const queryClient = useQueryClient()
   const { enqueueSnackbar } = useSnackbar()
   // Set on the click itself, so a quick double click makes one change.
@@ -353,7 +360,7 @@ function RosterDialog({ churchId, group, timeZoneId, word, manageLeaders, past, 
           word={word}
           manageLeaders={manageLeaders}
           saving={save.isPending}
-          error={save.error && !save.isPending ? reasonFor(save.error, action, group, word, manageLeaders, past, inGroup, timeZoneId) : null}
+          error={save.error && !save.isPending ? reasonFor(save.error, action, group, word, manageLeaders, stints, timeZoneId) : null}
           onSave={(date, role) => {
             if (sending.current) return
 

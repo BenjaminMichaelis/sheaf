@@ -252,8 +252,8 @@ describe('GroupRoster', () => {
     // Those who left stay as history with their role and last day, the most recent first (UI-GRP-06).
     const past = await list('Past')
     expect(within(past).getAllByRole('link').map(link => link.textContent)).toEqual(['Pat Past', 'Ola Old'])
-    expect(within(past).getByText(`Member, Since ${day(pat.startsAt)}, last day ${day('2025-05-31T12:00:00Z')}`)).toBeInTheDocument()
-    expect(within(past).getByText(`Leader, Since ${day(lena.startsAt)}, last day ${day('2025-02-28T12:00:00Z')}`)).toBeInTheDocument()
+    expect(within(past).getByText(`Member since ${day(pat.startsAt)}, last day ${day('2025-05-31T12:00:00Z')}`)).toBeInTheDocument()
+    expect(within(past).getByText(`Leader since ${day(lena.startsAt)}, last day ${day('2025-02-28T12:00:00Z')}`)).toBeInTheDocument()
   })
 
   it('GroupRoster_GroupEnded_ListsEveryoneAsPastUpToItsLastDayWithNoChanges', async () => {
@@ -262,7 +262,7 @@ describe('GroupRoster', () => {
 
     // Ending a group leaves people's assignments open; their time in it ends with it.
     const past = await list('Past')
-    expect(within(past).getByText(`Leader, Since ${day(lena.startsAt)}, last day ${day('2025-08-31T12:00:00Z')}`)).toBeInTheDocument()
+    expect(within(past).getByText(`Leader since ${day(lena.startsAt)}, last day ${day('2025-08-31T12:00:00Z')}`)).toBeInTheDocument()
     expect(within(past).getByText('Max Member')).toBeInTheDocument()
     expect(screen.getByText('No leaders.')).toBeInTheDocument()
     expect(screen.queryByRole('combobox', { name: 'Add someone to this village' })).not.toBeInTheDocument()
@@ -413,6 +413,34 @@ describe('GroupRoster', () => {
     await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Add' }))
 
     expect(await screen.findByText('Zoe Visitor is already in this village. To change their role, use the buttons beside their name.')).toBeInTheDocument()
+  })
+
+  it('AddPerson_SomeoneLeavingLaterAddedBackToday_SaysTheirLastDay', async () => {
+    mockRosterApi({ assignments: [lena, { ...max, personId: zoe.id, personName: zoe.name, endsAt: '2099-01-01T06:00:00Z' }] })
+    const { user } = renderGroupPage()
+
+    await pickZoe(user)
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Add' }))
+
+    // Their stint already has an end, so no buttons beside their name can help: a later start can.
+    expect(await screen.findByText(`Zoe Visitor is in this village until ${day('2098-12-31T12:00:00Z')}. Pick a day after that.`)).toBeInTheDocument()
+  })
+
+  it('AddPerson_SomeoneWithTwoEndedStintsAddedBackToday_SaysTheLatestLastDay', async () => {
+    mockRosterApi({
+      assignments: [
+        lena,
+        { ...pat, personId: zoe.id, personName: zoe.name },
+        { ...max, id: 'a8', personId: zoe.id, personName: zoe.name, startsAt: '2025-06-01T05:00:00Z', endsAt: '2099-01-01T06:00:00Z' },
+      ],
+    })
+
+    const { user } = renderGroupPage()
+
+    await pickZoe(user)
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Add' }))
+
+    expect(await screen.findByText(`Zoe Visitor is in this village until ${day('2098-12-31T12:00:00Z')}. Pick a day after that.`)).toBeInTheDocument()
   })
 
   it('AddPerson_SomeoneStartingLaterAddedAgain_SaysTheyreAlreadyIn', async () => {
@@ -581,7 +609,7 @@ describe('GroupRoster', () => {
 
     expect(await within(await list('Members')).findByText('Lena Leader')).toBeInTheDocument()
     expect(sent[0]?.body).toEqual({ role: 'Member', startsAt: startOfChurchDay('2025-04-01', TIME_ZONE) })
-    expect(within(await list('Past')).getByText(/^Leader, /)).toBeInTheDocument()
+    expect(within(await list('Past')).getByText(/^Leader since /)).toBeInTheDocument()
   })
 
   it('RosterDialog_StintStartingLater_DefaultsToAndCannotPrecedeItsStart', async () => {
