@@ -244,11 +244,14 @@ interface RosterDialogProps {
 }
 
 /** Why the API refused a roster change, in words about what to fix or what has changed. */
-function reasonFor(error: Error, action: RosterAction, word: string, manageLeaders: boolean, past: Assignment[], inGroup: string[], timeZoneId: string) {
+function reasonFor(error: Error, action: RosterAction, group: Group, word: string, manageLeaders: boolean, past: Assignment[], inGroup: string[], timeZoneId: string) {
   if (!(error instanceof ApiError)) return error.message
 
   // The API refuses an add that overlaps their time in it, and any add once the group has an end.
   if (action.kind === 'add' && error.status === 409) {
+    // The refresh after a refusal shows whether the group was ended meanwhile, which comes first.
+    if (group.endsAt !== null) return `${action.person.name} can't be added: this ${word} has ended.`
+
     if (inGroup.includes(action.person.id)) return `${action.person.name} is already in this ${word}. To change their role, use the buttons beside their name.`
 
     const earlier = past.find(a => a.personId === action.person.id)?.endsAt
@@ -350,7 +353,7 @@ function RosterDialog({ churchId, group, timeZoneId, word, manageLeaders, past, 
           word={word}
           manageLeaders={manageLeaders}
           saving={save.isPending}
-          error={save.error && !save.isPending ? reasonFor(save.error, action, word, manageLeaders, past, inGroup, timeZoneId) : null}
+          error={save.error && !save.isPending ? reasonFor(save.error, action, group, word, manageLeaders, past, inGroup, timeZoneId) : null}
           onSave={(date, role) => {
             if (sending.current) return
 

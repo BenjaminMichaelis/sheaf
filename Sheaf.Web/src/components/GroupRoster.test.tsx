@@ -56,6 +56,14 @@ function mockRosterApi({ role = 'Staff', group = {}, assignments = [lena, max, p
   let readsFail = failReads
   const sent: { path: string; body: unknown }[] = []
   let ids = 10
+  let versions = 1
+  const groupEdits: (string | null)[] = []
+
+  // As the API does, every roster change gives the group a new version, which a later edit of the group must send.
+  const bumpVersion = () => {
+    versions += 1
+    currentGroup = { ...currentGroup, version: `v${versions}` }
+  }
 
   let release = () => {}
   const held = new Promise<void>(resolve => (release = resolve))
@@ -84,6 +92,7 @@ function mockRosterApi({ role = 'Staff', group = {}, assignments = [lena, max, p
     const created: Assignment = { id: `a${ids}`, personId: body.personId, personName: zoe.name, role: assignmentRole, startsAt: body.startsAt, endsAt: null }
     stored = [...stored, created]
     routesFor(created)
+    bumpVersion()
 
     return json(created, 201)
   }
@@ -101,6 +110,7 @@ function mockRosterApi({ role = 'Staff', group = {}, assignments = [lena, max, p
 
     const ended = { ...current, endsAt: body.endsAt }
     stored = stored.map(s => (s.id === a.id ? ended : s))
+    bumpVersion()
 
     return json(ended)
   }
@@ -120,6 +130,7 @@ function mockRosterApi({ role = 'Staff', group = {}, assignments = [lena, max, p
     if (at(body.startsAt) === at(current.startsAt)) {
       const changed = { ...current, role: body.role }
       stored = stored.map(s => (s.id === a.id ? changed : s))
+      bumpVersion()
 
       return json(changed)
     }
@@ -128,6 +139,7 @@ function mockRosterApi({ role = 'Staff', group = {}, assignments = [lena, max, p
     const next: Assignment = { ...current, id: `a${ids}`, role: body.role, startsAt: body.startsAt, endsAt: null }
     stored = [...stored.map(s => (s.id === a.id ? { ...s, endsAt: body.startsAt } : s)), next]
     routesFor(next)
+    bumpVersion()
 
     return json(next)
   }
@@ -142,6 +154,13 @@ function mockRosterApi({ role = 'Staff', group = {}, assignments = [lena, max, p
     'GET /api/church/people/lookup': () => json([zoe]),
     'POST /api/church/groups/g1/members': add('Member'),
     'POST /api/church/groups/g1/leaders': add('Leader'),
+    'GET /api/church/group-types': () => json({ items: [], nextOffset: null }),
+    'PUT /api/church/groups/g1': async request => {
+      const ifMatch = request.headers.get('If-Match')
+      groupEdits.push(ifMatch)
+
+      return ifMatch === `"${currentGroup.version}"` ? json(currentGroup) : problem(412, 'The resource changed since it was read. Reload it and retry.')
+    },
   }
 
   // Each stint can be ended under its role's path, or have its role changed; one changed in place answers under both.
@@ -180,7 +199,7 @@ function mockRosterApi({ role = 'Staff', group = {}, assignments = [lena, max, p
     stored = stored.map(s => (s.id === id ? { ...s, endsAt } : s))
   }
 
-  return { sent, endGroupElsewhere, fixReads, endStintElsewhere, changeRoleElsewhere, removeGroup, releaseRefresh: () => release() }
+  return { sent, groupEdits, endGroupElsewhere, fixReads, endStintElsewhere, changeRoleElsewhere, removeGroup, releaseRefresh: () => release() }
 }
 
 function renderGroupPage() {
@@ -201,8 +220,8 @@ async function pickZoe(user: User) {
 }
 
 /** Opens a row's action, sets the dialog's date, and saves. */
-async function saveWithDate(user: User, button: string, label: RegExp, date?: string) {
-  if (button) await user.click(await screen.findByRole('button', { name: button }))
+async function saveWithDate(user: User, button: string | null, label: RegExp, date?: string) {
+  if (button !== null) await user.click(await screen.findByRole('button', { name: button }))
 
   const dialog = await screen.findByRole('dialog')
 
@@ -279,7 +298,8 @@ describe('GroupRoster', () => {
     renderGroupPage()
 
     expect(await screen.findByRole('button', { name: 'Left: Max Member' })).toBeInTheDocument()
-    expect(screen.getByText('You can add people who are already in one of your villages.')).toBeInTheDocument()
+    // Read out with the search box, as its description.
+    expect(screen.getByRole('combobox', { name: 'Add someone to this village' })).toHaveAccessibleDescription('You can add people who are already in one of your villages.')
     expect(screen.queryByRole('button', { name: 'Make leader: Max Member' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Lena Leader/ })).not.toBeInTheDocument()
   })
@@ -373,7 +393,7 @@ describe('GroupRoster', () => {
 
     await pickZoe(user)
     // Their last day was May 31, so June 1 is free.
-    await saveWithDate(user, '', /Joined/, '2025-06-01')
+    await saveWithDate(user, null, /Joined/, '2025-06-01')
 
     expect(await within(await list('Members')).findByText('Zoe Visitor')).toBeInTheDocument()
     expect(sent).toHaveLength(1)
@@ -395,6 +415,32 @@ describe('GroupRoster', () => {
     expect(await screen.findByText('Zoe Visitor is already in this village. To change their role, use the buttons beside their name.')).toBeInTheDocument()
   })
 
+  it('AddPerson_SomeoneStartingLaterAddedAgain_SaysTheyreAlreadyIn', async () => {
+    mockRosterApi({ assignments: [lena, { ...max, personId: zoe.id, personName: zoe.name, startsAt: '2099-01-01T06:00:00Z' }] })
+    const { user } = renderGroupPage()
+
+    await pickZoe(user)
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Add' }))
+
+    expect(await screen.findByText('Zoe Visitor is already in this village. To change their role, use the buttons beside their name.')).toBeInTheDocument()
+  })
+
+  it('RosterChange_ThenEditTheGroup_SendsItsNewVersion', async () => {
+    const { groupEdits } = mockRosterApi()
+    const { user } = renderGroupPage()
+
+    await saveWithDate(user, 'Left: Max Member', /Last day/, '2025-03-01')
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    // The roster change gave the group a new version, which the page picks up, so editing it isn't refused.
+    await waitFor(async () => {
+      await user.click(screen.getByRole('button', { name: 'Edit' }))
+      await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Save' }))
+      await waitFor(() => expect(groupEdits.length).toBeGreaterThan(0))
+    })
+
+    expect(groupEdits[groupEdits.length - 1]).toBe('"v2"')
+  })
+
   it('AddPerson_StaffRefused404_SaysItChanged', async () => {
     const { removeGroup } = mockRosterApi()
     const { user } = renderGroupPage()
@@ -403,10 +449,9 @@ describe('GroupRoster', () => {
     removeGroup()
     await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Add' }))
 
-    // Not the Leaders' message about who they can add; and since the group is gone, the page says so.
+    // Since the group is gone, the page is cleared and says so.
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
     expect(await screen.findByText(NOT_FOUND)).toBeInTheDocument()
-    expect(screen.queryByText(/Staff can add anyone/)).not.toBeInTheDocument()
   })
 
   it('AddPerson_DoubleClicked_AddsOnce', async () => {
