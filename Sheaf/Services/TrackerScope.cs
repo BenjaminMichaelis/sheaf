@@ -150,7 +150,7 @@ public sealed partial class TrackerScope(ApplicationDbContext db, ICurrentChurch
 
     /// <summary>
     /// Saves changes. A stale concurrency token becomes <paramref name="staleFailure"/> (PreconditionFailed for If-Match
-    /// writes, Conflict otherwise); any other write failure, such as a constraint race, becomes Conflict.
+    /// writes, Conflict otherwise); a constraint violation, such as a lost race, becomes Conflict.
     /// </summary>
     public async Task SaveAsync(CancellationToken ct, TrackerFailure staleFailure = TrackerFailure.Conflict)
     {
@@ -162,11 +162,17 @@ public sealed partial class TrackerScope(ApplicationDbContext db, ICurrentChurch
         {
             throw new TrackerException(staleFailure);
         }
-        catch (DbUpdateException)
+        catch (DbUpdateException exception) when (IsConstraintViolation(exception))
         {
             throw TrackerRules.Conflict();
         }
+        // Anything else propagates unchanged: the execution strategy only finds transient errors (deadlocks, dropped
+        // connections) inside a DbUpdateException, so it can retry them, and the rest become a logged 500.
     }
+
+    /// <summary>A unique index, foreign key or check constraint refused the write, e.g. a concurrent request won a race.</summary>
+    private static bool IsConstraintViolation(DbUpdateException exception) =>
+        exception.InnerException is Microsoft.Data.SqlClient.SqlException { Number: 2601 or 2627 or 547 };
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Church {ChurchId} has time zone {TimeZoneId}, which this host cannot resolve.")]
     private static partial void LogUnresolvableTimeZone(ILogger logger, Guid churchId, string timeZoneId);

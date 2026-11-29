@@ -421,7 +421,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List accessible groups, including retained ended groups for Staff */
+        /** List accessible groups with their current leaders, including retained ended groups for Staff */
         get: operations["GetGroups"];
         put?: never;
         /** Staff create a named group with a start instant and optional type */
@@ -846,6 +846,7 @@ export interface components {
             id: string;
             /** Format: uuid */
             personId: string;
+            personName: string;
             role: components["schemas"]["GroupRole"];
             /** Format: date-time */
             startsAt: string;
@@ -938,6 +939,20 @@ export interface components {
         EndRequest: {
             /** Format: date-time */
             endsAt: string;
+        };
+        GroupListItemResponse: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** Format: date-time */
+            startsAt: string;
+            /** Format: date-time */
+            endsAt: null | string;
+            /** Format: uuid */
+            groupTypeId: null | string;
+            leaders: components["schemas"]["SessionPersonResponse"][];
+            /** Format: uuid */
+            version: string;
         };
         GroupRequest: {
             name: string;
@@ -1058,8 +1073,8 @@ export interface components {
             /** Format: int32 */
             nextOffset: null | number | string;
         };
-        PagedResponseOfGroupResponse: {
-            items: components["schemas"]["GroupResponse"][];
+        PagedResponseOfGroupListItemResponse: {
+            items: components["schemas"]["GroupListItemResponse"][];
             /** Format: int32 */
             nextOffset: null | number | string;
         };
@@ -2634,7 +2649,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["PagedResponseOfGroupResponse"];
+                    "application/json": components["schemas"]["PagedResponseOfGroupListItemResponse"];
                 };
             };
             /** @description Bad Request */

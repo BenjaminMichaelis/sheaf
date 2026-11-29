@@ -1738,7 +1738,7 @@
         "tags": [
           "Tracker"
         ],
-        "summary": "List accessible groups, including retained ended groups for Staff",
+        "summary": "List accessible groups with their current leaders, including retained ended groups for Staff",
         "operationId": "GetGroups",
         "parameters": [
           {
@@ -1772,7 +1772,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PagedResponseOfGroupResponse"
+                  "$ref": "#/components/schemas/PagedResponseOfGroupListItemResponse"
                 }
               }
             }
@@ -4526,6 +4526,7 @@
         "required": [
           "id",
           "personId",
+          "personName",
           "role",
           "startsAt",
           "endsAt"
@@ -4539,6 +4540,9 @@
           "personId": {
             "type": "string",
             "format": "uuid"
+          },
+          "personName": {
+            "type": "string"
           },
           "role": {
             "$ref": "#/components/schemas/GroupRole"
@@ -4886,6 +4890,55 @@
           "endsAt": {
             "type": "string",
             "format": "date-time"
+          }
+        }
+      },
+      "GroupListItemResponse": {
+        "required": [
+          "id",
+          "name",
+          "startsAt",
+          "endsAt",
+          "groupTypeId",
+          "leaders",
+          "version"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "startsAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "endsAt": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
+          },
+          "groupTypeId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
+          },
+          "leaders": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SessionPersonResponse"
+            }
+          },
+          "version": {
+            "type": "string",
+            "format": "uuid"
           }
         }
       },
@@ -5347,7 +5400,7 @@
           }
         }
       },
-      "PagedResponseOfGroupResponse": {
+      "PagedResponseOfGroupListItemResponse": {
         "required": [
           "items",
           "nextOffset"
@@ -5357,7 +5410,7 @@
           "items": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/GroupResponse"
+              "$ref": "#/components/schemas/GroupListItemResponse"
             }
           },
           "nextOffset": {

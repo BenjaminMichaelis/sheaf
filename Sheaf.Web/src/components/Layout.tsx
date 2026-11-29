@@ -20,6 +20,7 @@ import GroupsIcon from '@mui/icons-material/Groups'
 import HomeIcon from '@mui/icons-material/Home'
 import InvitationsIcon from '@mui/icons-material/MailOutlined'
 import MenuIcon from '@mui/icons-material/Menu'
+import SettingsIcon from '@mui/icons-material/Settings'
 import { useAuth } from '@/contexts/AuthContext'
 import { useChurch } from '@/contexts/ChurchContext'
 import ChurchConflictDialog from './ChurchConflictDialog'
@@ -49,6 +50,8 @@ export default function Layout() {
     { to: '/', label: 'Home', icon: <HomeIcon /> },
     { to: '/groups', label: labels.many, icon: <GroupsIcon /> },
     ...(can('manageMemberships') ? [{ to: '/invitations', label: 'Invitations', icon: <InvitationsIcon /> }] : []),
+    // Staff manage group types there, and Admins also the church's words for a group.
+    ...(can('manageGroups') ? [{ to: '/settings', label: 'Church settings', icon: <SettingsIcon /> }] : []),
   ]
 
   const handleLogout = async () => {

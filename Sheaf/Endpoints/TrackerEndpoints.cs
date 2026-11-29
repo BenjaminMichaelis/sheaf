@@ -126,9 +126,9 @@ public static class TrackerEndpoints
         api.MapPut("/group-types/{id:guid}", async Task<Ok<GroupTypeResponse>> (Guid id, GroupTypeRequest request, IGroupService s, CancellationToken ct) =>
             TypedResults.Ok(await s.UpdateTypeAsync(id, request, ct)))
             .Tracker("UpdateGroupType", "Staff rename or retire a group type; groups keep a retired type, but no group can be given it").Manage();
-        api.MapGet("/groups", async Task<Ok<PagedResponse<GroupResponse>>> (int? offset, int? limit, IGroupService s, CancellationToken ct) =>
+        api.MapGet("/groups", async Task<Ok<PagedResponse<GroupListItemResponse>>> (int? offset, int? limit, IGroupService s, CancellationToken ct) =>
             TypedResults.Ok(await s.GetGroupsAsync(PageRequest.From(offset, limit), ct)))
-            .Tracker("GetGroups", "List accessible groups, including retained ended groups for Staff");
+            .Tracker("GetGroups", "List accessible groups with their current leaders, including retained ended groups for Staff");
         api.MapGet("/groups/{id:guid}", async Task<Ok<GroupResponse>> (Guid id, IGroupService s, CancellationToken ct) =>
             TypedResults.Ok(await s.GetGroupAsync(id, ct)))
             .Tracker("GetGroup", "Get an accessible group");

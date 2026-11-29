@@ -54,7 +54,12 @@ if (!isOpenApiGeneration
             "DataProtection:KeyVaultKeyIdentifier must be configured as an absolute HTTPS URI outside Development and Testing.");
     }
 
-    builder.Services.AddSingleton<TokenCredential>(_ => new ManagedIdentityCredential(ManagedIdentityId.SystemAssigned));
+    // ManagedIdentityCredential does not read AZURE_CLIENT_ID itself, so a user-assigned identity must be named here.
+    string? managedIdentityClientId = builder.Configuration["AZURE_CLIENT_ID"];
+    ManagedIdentityId managedIdentity = string.IsNullOrWhiteSpace(managedIdentityClientId)
+        ? ManagedIdentityId.SystemAssigned
+        : ManagedIdentityId.FromUserAssignedClientId(managedIdentityClientId);
+    builder.Services.AddSingleton<TokenCredential>(_ => new ManagedIdentityCredential(managedIdentity));
     dataProtectionBuilder.ProtectKeysWithAzureKeyVault(
         keyVaultKeyIdentifier, services => services.GetRequiredService<TokenCredential>());
 }
@@ -169,8 +174,6 @@ authBuilder.AddIdentityCookies(options =>
 });
 
 builder.AddSheafEmail(isOpenApiGeneration);
-// Minimal API validation of DataAnnotations on endpoint parameters; invalid requests get a 400 ValidationProblem.
-builder.Services.AddValidation();
 
 var app = builder.Build();
 
@@ -195,9 +198,6 @@ else
     app.UseHsts();
     app.UseHttpsRedirection();
 }
-
-// Add exception handling middleware
-app.UseMiddleware<ExceptionHandlingMiddleware>();
 
 app.UseMiddleware<CsrfOriginCheck>();
 app.UseAuthentication();
