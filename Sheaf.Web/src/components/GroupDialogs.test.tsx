@@ -40,6 +40,8 @@ interface ApiOptions {
   refuse?: () => Response
   /** When the first person joined; as the API does, a start after it is refused (400). */
   joinedAt?: string
+  /** Reading the group types fails. */
+  typesFail?: boolean
 }
 
 /** The API's titles (TrackerEndpoints). */
@@ -47,7 +49,7 @@ const STALE = 'The resource changed since it was read. Reload it and retry.'
 const ENDED = 'The resource changed or the group has ended.'
 
 /** A stand-in that keeps the group and, as the API does, refuses a change sent with an old version (412). */
-function mockGroupApi({ role = 'Staff', group = {}, refuse, joinedAt }: ApiOptions = {}) {
+function mockGroupApi({ role = 'Staff', group = {}, refuse, joinedAt, typesFail = false }: ApiOptions = {}) {
   let stored: Group = { ...village, ...group }
   let versions = 1
   const created: GroupRequest[] = []
@@ -94,7 +96,8 @@ function mockGroupApi({ role = 'Staff', group = {}, refuse, joinedAt }: ApiOptio
     'PUT /api/church/groups/g1': request => change(request, edits, body => ({ name: body.name, startsAt: body.startsAt, groupTypeId: body.groupTypeId ?? null })),
     'POST /api/church/groups/g1/end': request => change(request, ends, body => ({ endsAt: body.endsAt })),
     'GET /api/church/groups/g1/sessions': () => json({ items: [], nextOffset: null }),
-    'GET /api/church/group-types': () => json({ items: [youngAdults, freshmen, seniors], nextOffset: null }),
+    'GET /api/church/group-types': () =>
+      typesFail ? problem(503, { title: 'Unavailable.' }) : json({ items: [youngAdults, freshmen, seniors], nextOffset: null }),
   })
 
   /** Someone else changes the group, as another Staff member might. */
@@ -429,19 +432,22 @@ describe('Group management', () => {
     expect(ends.map(end => end.ifMatch)).toEqual(['"v1"', '"v2"'])
   })
 
-  it('EditGroup_EndedElsewhereWhileOpen_StaysOpenAndSaysWhy', async () => {
-    const { changeElsewhere } = mockGroupApi()
+  it('EditGroup_EndedElsewhereWhileOpen_ClosesSaysWhyAndMovesFocus', async () => {
+    const { edits, changeElsewhere } = mockGroupApi()
     const { user } = renderGroupPage()
 
     await user.click(await screen.findByRole('button', { name: 'Edit' }))
     changeElsewhere({ endsAt: '2025-06-01T05:00:00Z' })
     await user.click(screen.getByRole('button', { name: 'Save' }))
     await user.click(await screen.findByRole('button', { name: 'Reload' }))
-    // The page now shows the end and offers no changes, but the open dialog stays to say why its save is refused.
-    expect(await screen.findByText(/^Last day: /)).toBeInTheDocument()
-    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Save' }))
 
-    expect(await within(screen.getByRole('dialog')).findByText(ENDED)).toBeInTheDocument()
+    // There is nothing left to change, so the dialog closes and says why, and focus goes to the page.
+    expect(await screen.findByText("Tuesday village has ended, so it can't be changed.")).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(screen.getByText(/^Last day: /)).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Tuesday village' })).toHaveFocus())
+    expect(edits).toHaveLength(1)
+    expect(screen.queryByText(ENDED)).not.toBeInTheDocument()
   })
 
   it('EditGroup_GroupGone_PageSaysSo', async () => {
@@ -488,20 +494,18 @@ describe('Group management', () => {
     expect(await screen.findByRole('link', { name: 'Wednesday village' })).toBeInTheDocument()
   })
 
-  it('EditGroup_TypesFailToLoad_SaysSo', async () => {
-    mockApi({
-      'GET /api/auth/user': () => json(signedInUser('Staff')),
-      'GET /api/church/settings': () => json(settings),
-      'GET /api/church/groups/g1': () => json(village),
-      'GET /api/church/groups/g1/sessions': () => json({ items: [], nextOffset: null }),
-      'GET /api/church/group-types': () => problem(503, { title: 'Unavailable.' }),
-    })
-
+  it('EditGroup_TypesFailToLoad_SaysSoAndKeepsTheGroupsType', async () => {
+    const { edits } = mockGroupApi({ group: { groupTypeId: 't1' }, typesFail: true })
     const { user } = renderGroupPage()
 
     await user.click(await screen.findByRole('button', { name: 'Edit' }))
-
     expect(await screen.findByText("Types couldn't be loaded: Unavailable.")).toBeInTheDocument()
+    await user.clear(screen.getByLabelText(/Name/))
+    await user.type(screen.getByLabelText(/Name/), 'Wednesday village')
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+
+    await waitFor(() => expect(edits).toHaveLength(1))
+    expect(edits[0]?.body).toMatchObject({ groupTypeId: 't1' })
   })
 
   it('EditGroup_ReloadFails_SaysSo', async () => {

@@ -37,15 +37,26 @@ interface GroupFormDialogProps {
   notice?: ReactNode
   onSave: (request: GroupRequest) => void
   onClose: () => void
+  /** Whether closing returns focus to the button that opened it; false once that button is gone. */
+  restoreFocus?: boolean
+  /** Called once the dialog has finished closing. */
+  onClosed?: () => void
 }
 
 /**
  * Creating or editing a group (#188 UI-GRP-01, 02): its name, the church date it starts, and optionally its type.
  * Only active types are offered, plus the group's own type if it has since been retired, which a group keeps.
  */
-export function GroupFormDialog({ open, churchId, timeZoneId, groupWord, group, saving, error, notice, onSave, onClose }: GroupFormDialogProps) {
+export function GroupFormDialog({ open, churchId, timeZoneId, groupWord, group, saving, error, notice, onSave, onClose, restoreFocus = true, onClosed }: GroupFormDialogProps) {
   return (
-    <Dialog open={open} onClose={saving ? undefined : onClose} fullWidth maxWidth="xs">
+    <Dialog
+      open={open}
+      onClose={saving ? undefined : onClose}
+      fullWidth
+      maxWidth="xs"
+      disableRestoreFocus={!restoreFocus}
+      slotProps={{ transition: { onExited: onClosed } }}
+    >
       {/* Mounted only while open, so each opening starts from the group as it is now. */}
       {open && (
         <GroupForm
@@ -65,7 +76,7 @@ export function GroupFormDialog({ open, churchId, timeZoneId, groupWord, group, 
   )
 }
 
-function GroupForm({ churchId, timeZoneId, groupWord, group, saving, error, notice, onSave, onClose }: Omit<GroupFormDialogProps, 'open'>) {
+function GroupForm({ churchId, timeZoneId, groupWord, group, saving, error, notice, onSave, onClose }: Omit<GroupFormDialogProps, 'open' | 'restoreFocus' | 'onClosed'>) {
   const typesState = pagedState(useInfiniteQuery(groupTypesQuery(churchId)))
   const types = typesState.items
   const startDay = group ? churchDateOf(group.startsAt, timeZoneId) : churchDateOf(new Date(), timeZoneId)
@@ -154,15 +165,27 @@ interface EndGroupDialogProps {
   /** The instant the group ends: the start of the church day after its last day. */
   onEnd: (endsAt: string) => void
   onClose: () => void
+  /** Whether closing returns focus to the button that opened it; false once that button is gone. */
+  restoreFocus?: boolean
+  /** Called once the dialog has finished closing. */
+  onClosed?: () => void
 }
 
 /**
  * Ending a group (#188 UI-GRP-04) on a last day the user picks, with a confirmation that its history is kept. The
  * group ends when that day does, as the rest of the app reads a group's end.
  */
-export function EndGroupDialog({ open, timeZoneId, groupWord, group, saving, error, notice, onEnd, onClose }: EndGroupDialogProps) {
+export function EndGroupDialog({ open, timeZoneId, groupWord, group, saving, error, notice, onEnd, onClose, restoreFocus = true, onClosed }: EndGroupDialogProps) {
   return (
-    <Dialog open={open} onClose={saving ? undefined : onClose} fullWidth maxWidth="xs" aria-describedby="end-group-description">
+    <Dialog
+      open={open}
+      onClose={saving ? undefined : onClose}
+      fullWidth
+      maxWidth="xs"
+      aria-describedby="end-group-description"
+      disableRestoreFocus={!restoreFocus}
+      slotProps={{ transition: { onExited: onClosed } }}
+    >
       {open && (
         <EndGroupForm key={group.version} timeZoneId={timeZoneId} groupWord={groupWord} group={group} saving={saving} error={error} notice={notice} onEnd={onEnd} onClose={onClose} />
       )}
@@ -170,7 +193,7 @@ export function EndGroupDialog({ open, timeZoneId, groupWord, group, saving, err
   )
 }
 
-function EndGroupForm({ timeZoneId, groupWord, group, saving, error, notice, onEnd, onClose }: Omit<EndGroupDialogProps, 'open'>) {
+function EndGroupForm({ timeZoneId, groupWord, group, saving, error, notice, onEnd, onClose }: Omit<EndGroupDialogProps, 'open' | 'restoreFocus' | 'onClosed'>) {
   const firstDay = churchDateOf(group.startsAt, timeZoneId)
   const today = churchDateOf(new Date(), timeZoneId)
   const [lastDay, setLastDay] = useState(today < firstDay ? firstDay : today)

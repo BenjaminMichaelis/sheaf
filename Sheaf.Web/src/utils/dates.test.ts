@@ -43,6 +43,8 @@ describe('startOfChurchDay', () => {
     // Santiago and Havana skip midnight on these days, so they begin when the clocks jump (as ChurchCalendarTests expects).
     ['2026-09-06', 'America/Santiago', '2026-09-06T04:00:00.000Z'],
     ['2026-03-08', 'America/Havana', '2026-03-08T05:00:00.000Z'],
+    // Beirut is ahead of UTC and skips midnight, so its day begins the evening before in UTC, when the clocks jump.
+    ['2026-03-29', 'Asia/Beirut', '2026-03-28T22:00:00.000Z'],
     // Amman fell back from 01:00 to midnight, so midnight happened twice; the day began at the first one.
     ['2021-10-29', 'Asia/Amman', '2021-10-28T21:00:00.000Z'],
   ])('startOfChurchDay_%s_In%s_IsTheFirstInstantOfThatDate', (date, zone, instant) => {

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useSnackbar } from 'notistack'
@@ -43,18 +43,8 @@ export default function GroupMeetings() {
 function GroupPage({ churchId, groupId }: { churchId: string; groupId: string }) {
   const { labels, can, timeZoneId } = useChurch()
   const group = useQuery(groupQuery(churchId, groupId))
-  // Focus goes here once the group is ended here, since the dialog and the button that opened it are gone by then.
+  // Focus comes here when a dialog closes after the group has ended, since the button that opened it is gone.
   const heading = useRef<HTMLHeadingElement>(null)
-  const endedHere = useRef(false)
-  const endsAt = group.data?.endsAt ?? null
-
-  // Runs once the page shows the end, after the dialog has unmounted along with the buttons that offered it.
-  useEffect(() => {
-    if (!endedHere.current || endsAt === null) return
-
-    endedHere.current = false
-    heading.current?.focus()
-  }, [endsAt])
 
   // A failed background refresh keeps what is shown; only a group that never loaded shows the error.
   if (group.data === undefined) {
@@ -68,6 +58,7 @@ function GroupPage({ churchId, groupId }: { churchId: string; groupId: string })
   }
 
   const phase = phaseOf(group.data, new Date())
+  const { endsAt } = group.data
 
   return (
     <Container maxWidth="sm" disableGutters>
@@ -90,7 +81,7 @@ function GroupPage({ churchId, groupId }: { churchId: string; groupId: string })
           </Button>
         )}
         {can('manageGroups') && timeZoneId !== null && (
-          <ManageGroup churchId={churchId} group={group.data} timeZoneId={timeZoneId} onEnded={() => (endedHere.current = true)} />
+          <ManageGroup churchId={churchId} group={group.data} timeZoneId={timeZoneId} focusPage={() => heading.current?.focus()} />
         )}
       </Stack>
 
@@ -112,10 +103,12 @@ function GroupType({ churchId, group, groupWord }: { churchId: string; group: Gr
 }
 
 /** Why the API refused a change, in words about what to fix; a version mismatch (412) is shown separately. */
-function reasonFor(error: Error | null, invalid: string) {
+function reasonFor(error: Error | null, invalid: string, ended: string) {
   if (error === null || isStale(error)) return null
 
-  return error instanceof ApiError && error.status === 400 ? invalid : error.message
+  if (!(error instanceof ApiError)) return error.message
+
+  return error.status === 400 ? invalid : error.status === 409 ? ended : error.message
 }
 
 /** Whether the API refused a change because the group changed since it was read. */
@@ -125,12 +118,12 @@ interface ManageGroupProps {
   churchId: string
   group: Group
   timeZoneId: string
-  /** Called when the group is ended, just before the page shows it and these buttons go. */
-  onEnded: () => void
+  /** Moves focus to the page, for when a dialog closes after the group has ended and its button is gone. */
+  focusPage: () => void
 }
 
 /** Editing the group and ending it, for Staff. Each change is checked against the group as it was when opened. */
-function ManageGroup({ churchId, group, timeZoneId, onEnded }: ManageGroupProps) {
+function ManageGroup({ churchId, group, timeZoneId, focusPage }: ManageGroupProps) {
   const { labels } = useChurch()
   const queryClient = useQueryClient()
   const { enqueueSnackbar } = useSnackbar()
@@ -177,8 +170,6 @@ function ManageGroup({ churchId, group, timeZoneId, onEnded }: ManageGroupProps)
   const end = useMutation({
     mutationFn: ({ snapshot, endsAt }: { snapshot: Group; endsAt: string }) => endGroup(churchId, snapshot.id, snapshot.version, endsAt),
     onSuccess: updated => {
-      // Before the page shows the end, which takes these buttons and the dialog away.
-      onEnded()
       saved(updated, `${updated.name} ended.`)
       setEnding(null)
     },
@@ -194,6 +185,16 @@ function ManageGroup({ churchId, group, timeZoneId, onEnded }: ManageGroupProps)
     onSuccess: ({ restart, fresh }) => {
       edit.reset()
       end.reset()
+
+      // Someone else ended it, so there is nothing left to change: the dialog closes and says why.
+      if (fresh.endsAt !== null) {
+        setEditing(null)
+        setEnding(null)
+        enqueueSnackbar(`${fresh.name} has ended, so it can't be changed.`, { variant: 'info' })
+
+        return
+      }
+
       restart(fresh)
     },
   })
@@ -214,6 +215,15 @@ function ManageGroup({ churchId, group, timeZoneId, onEnded }: ManageGroupProps)
           : `Someone changed this ${word} since you opened it, or people joined or left. Reload to see it as it is now, then try again.`}
       </Alert>
     ) : null
+
+  const endedReason = `This ${word} has ended, so it can't be changed.`
+
+  // Once the group has an end its buttons are gone, so a closing dialog sends focus to the page rather than to them.
+  const restoreFocus = group.endsAt === null
+
+  const closed = () => {
+    if (!restoreFocus) focusPage()
+  }
 
   const close = (setOpen: (group: Group | null) => void, reset: () => void) => () => {
     reset()
@@ -243,10 +253,12 @@ function ManageGroup({ churchId, group, timeZoneId, onEnded }: ManageGroupProps)
         groupWord={labels.one}
         group={editing ?? group}
         saving={edit.isPending}
-        error={reasonFor(edit.error, `Check the start: it can't be after anyone joined, and a retired type can't be newly given.`)}
+        error={reasonFor(edit.error, `Check the start: it can't be after anyone joined, and a retired type can't be newly given.`, endedReason)}
         notice={changedElsewhere(edit.error, setEditing)}
         onSave={request => editing && send(() => edit.mutate({ snapshot: editing, request }))}
         onClose={close(setEditing, edit.reset)}
+        restoreFocus={restoreFocus}
+        onClosed={closed}
       />
       <EndGroupDialog
         open={ending !== null}
@@ -254,10 +266,12 @@ function ManageGroup({ churchId, group, timeZoneId, onEnded }: ManageGroupProps)
         groupWord={labels.one}
         group={ending ?? group}
         saving={end.isPending}
-        error={reasonFor(end.error, `Pick a last day on or after its start, and on or after the day anyone last joined or left.`)}
+        error={reasonFor(end.error, `Pick a last day on or after its start, and on or after the day anyone last joined or left.`, endedReason)}
         notice={changedElsewhere(end.error, setEnding)}
         onEnd={endsAt => ending && send(() => end.mutate({ snapshot: ending, endsAt }))}
         onClose={close(setEnding, end.reset)}
+        restoreFocus={restoreFocus}
+        onClosed={closed}
       />
     </>
   )
