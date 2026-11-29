@@ -96,10 +96,10 @@ public sealed class GroupService(ApplicationDbContext db, TrackerScope scope) : 
         group.Name = RequiredName(request.Name);
         if (request.StartsAt == default)
             throw Invalid();
-        // A type from another church is filtered out by tenancy, so it reads as not found rather than revealing it exists.
         string? typeName = null;
         if (request.GroupTypeId is { } typeId)
         {
+            // A type from another church is filtered out by tenancy, so it reads as not found rather than revealing it exists.
             var type = await db.GroupTypes.Where(t => t.Id == typeId).Select(t => new { t.Name, t.IsRetired }).SingleOrDefaultAsync(ct)
                 ?? throw Missing();
             // A group keeps a type retired after it was given; only giving a retired type to a group is refused.

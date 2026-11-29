@@ -95,7 +95,7 @@ function mockGroupApi({ role = 'Staff', group = {}, refuse, joinedAt, typesFail 
 
       return readFails ? problem(503, { title: 'Unavailable.' }) : json(stored)
     },
-    'PUT /api/church/groups/g1': request => change(request, edits, body => ({ name: body.name, startsAt: body.startsAt, groupTypeId: body.groupTypeId ?? null, groupTypeName: typeName(body.groupTypeId) })),
+    'PUT /api/church/groups/g1': request => change(request, edits, body => ({ name: body.name, startsAt: body.startsAt, groupTypeId: body.groupTypeId ?? null, groupTypeName: body.groupTypeId === stored.groupTypeId ? stored.groupTypeName : typeName(body.groupTypeId) })),
     'POST /api/church/groups/g1/end': request => change(request, ends, body => ({ endsAt: body.endsAt })),
     'GET /api/church/groups/g1/sessions': () => json({ items: [], nextOffset: null }),
     'GET /api/church/group-types': () =>
@@ -278,8 +278,7 @@ describe('Group management', () => {
     await user.click(screen.getByRole('button', { name: 'Edit' }))
     await user.click(await screen.findByRole('combobox', { name: 'Type' }))
 
-    expect(screen.getByRole('option', { name: 'Freshmen (retired)' })).toBeInTheDocument()
-    expect(screen.queryByRole('option', { name: /Seniors/ })).not.toBeInTheDocument()
+    expect(screen.getAllByRole('option').map(option => option.textContent)).toEqual(['No type', 'Young adults', 'Freshmen (retired)'])
   })
 
   it('EditGroup_TypeNotAmongLoadedTypes_ShowsItsTypeByName', async () => {
