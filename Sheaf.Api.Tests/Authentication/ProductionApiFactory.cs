@@ -1,10 +1,13 @@
 using Azure.Core;
 
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Sheaf.Api.Tests.Authentication;
 
@@ -18,7 +21,28 @@ internal sealed class ProductionApiFactory(
     bool mailTls = true,
     string? webAppUrl = "https://client.example") : ApiWebApplicationFactory
 {
+    private readonly StartupFailureLog _startupFailures = new();
+
     public TokenCredential? CredentialUsedByKeyResolver { get; private set; }
+
+    /// <summary>
+    /// Starts the API expecting it to fail, and returns why. When the host fails to start, the app disposes it while the
+    /// test host may still be resolving services from it, so <see cref="WebApplicationFactory{TEntryPoint}.CreateClient()"/>
+    /// can throw <see cref="ObjectDisposedException"/> instead; the failure the host logged before disposing is the real one.
+    /// </summary>
+    public Exception StartupFailure()
+    {
+        try
+        {
+            CreateClient();
+        }
+        catch (Exception thrown)
+        {
+            return _startupFailures.Logged ?? thrown;
+        }
+
+        throw new InvalidOperationException("The API started.");
+    }
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
@@ -31,6 +55,7 @@ internal sealed class ProductionApiFactory(
         }
 
         builder.UseEnvironment(environment);
+        builder.ConfigureTestServices(services => services.AddSingleton<ILoggerProvider>(_startupFailures));
         if (keyIdentifier is not null)
         {
             builder.ConfigureTestServices(services =>
@@ -61,5 +86,32 @@ internal sealed class ProductionApiFactory(
             ["Email:From"] = "Sheaf <no-reply@example.com>",
             ["Email:WebAppUrl"] = webAppUrl
         });
+    }
+
+    /// <summary>Keeps the exception the host logs when it fails to start.</summary>
+    private sealed class StartupFailureLog : ILoggerProvider, ILogger
+    {
+        private const string HostCategory = "Microsoft.Extensions.Hosting.Internal.Host";
+        private Exception? _logged;
+
+        public Exception? Logged => Volatile.Read(ref _logged);
+
+        public ILogger CreateLogger(string categoryName) => categoryName == HostCategory ? this : NullLogger.Instance;
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => logLevel >= LogLevel.Error;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            if (IsEnabled(logLevel) && exception is not null)
+            {
+                Interlocked.CompareExchange(ref _logged, exception, null);
+            }
+        }
+
+        public void Dispose()
+        {
+        }
     }
 }
