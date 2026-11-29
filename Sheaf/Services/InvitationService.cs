@@ -11,7 +11,7 @@ using Sheaf.Email;
 
 namespace Sheaf.Services;
 
-/// <summary>Invites the person behind a Person record: the link goes to <paramref name="Email"/>, which defaults to the Person's.</summary>
+/// <summary>Invites the person behind a Person record: the link goes to <paramref name="Email"/>, which need not be the Person's own.</summary>
 public sealed record InvitationRequest(
     [Required(ErrorMessage = "Enter an email address."),
      EmailAddress(ErrorMessage = "Enter a valid email address."),
@@ -71,7 +71,6 @@ internal sealed class InvitationService(
     InvitationEmails emails,
     TimeProvider time) : IInvitationService
 {
-
     public async Task<InvitationResponse> InviteAsync(Guid personId, InvitationRequest request, CancellationToken ct)
     {
         ChurchActor actor = await ActorAsync(ct);
@@ -138,6 +137,8 @@ internal sealed class InvitationService(
 
     public async Task<PagedResponse<InvitationResponse>> ListAsync(Guid? personId, PageRequest page, CancellationToken ct)
     {
+        // The endpoint already requires an Admin; this refuses a caller without a church actor if the service is ever
+        // called from somewhere else.
         await ActorAsync(ct);
         IQueryable<ChurchInvitation> invitations = db.ChurchInvitations.AsNoTracking();
         if (personId is { } id)

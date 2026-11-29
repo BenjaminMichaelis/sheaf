@@ -65,7 +65,7 @@ export default function AcceptInvitation() {
       if (FINAL_PROBLEMS.has(error.problem?.type ?? '')) {
         releaseInvitationLink()
         // The shown preview may still say Pending; reloading it replaces the Accept button with why it can't be used.
-        void queryClient.invalidateQueries({ queryKey: ['invitation', link] })
+        void queryClient.invalidateQueries({ queryKey: previewKey(link) })
       }
 
       // The session ended (for example, the password changed elsewhere), so the page shows signing in again.
@@ -75,16 +75,21 @@ export default function AcceptInvitation() {
 
   // Accepting clears every cached query, so the preview is not fetched again while accepting or after it.
   const preview = useQuery({
-    queryKey: ['invitation', link],
+    queryKey: previewKey(link),
     queryFn: link === null || accept.isPending || accept.isSuccess ? skipToken : () => previewInvitation(link),
   })
 
   // A link that can't be used any more shouldn't bring the person back here after their next sign-in.
+  // A link the API can't read (400) or doesn't know (404) won't work later either.
   const status = preview.data?.status
-  const notFound = preview.error instanceof ApiError && preview.error.status === 404
+  const invalidLink = preview.error instanceof ApiError && (preview.error.status === 404 || preview.error.status === 400)
   useEffect(() => {
-    if (notFound || status === 'Expired' || status === 'Revoked') releaseInvitationLink()
-  }, [notFound, status])
+    if (invalidLink || status === 'Expired' || status === 'Revoked') releaseInvitationLink()
+  }, [invalidLink, status])
+
+  // Some refusals leave the invitation Pending (its Person was made inactive, say), so the preview alone would keep
+  // offering an Accept that can only fail the same way.
+  const refused = accept.error instanceof ApiError && FINAL_PROBLEMS.has(accept.error.problem?.type ?? '')
 
   return (
     <Box sx={{ maxWidth: 480, mx: 'auto', mt: 4 }}>
@@ -99,7 +104,7 @@ export default function AcceptInvitation() {
         ) : preview.isError ? (
           <Alert
             severity="error"
-            action={notFound ? undefined : <RetryButton onClick={() => void preview.refetch()} />}
+            action={invalidLink ? undefined : <RetryButton onClick={() => void preview.refetch()} />}
           >
             {errorText(preview.error)}
           </Alert>
@@ -113,6 +118,7 @@ export default function AcceptInvitation() {
               preview={preview.data}
               signedInEmail={user?.isAuthenticated ? (user.email ?? null) : null}
               accepting={accept.isPending}
+              refused={refused}
               onAccept={() => accept.mutate({ link, churchName: preview.data.churchName })}
               onSignIn={() => navigate('/login')}
               onRegister={() => navigate('/register', { state: { email: preview.data.email } })}
@@ -137,6 +143,8 @@ interface ChoiceProps {
   /** The signed-in account's email, or null when nobody is signed in. */
   signedInEmail: string | null
   accepting: boolean
+  /** Accepting was refused for a reason trying again won't change, which the page shows instead. */
+  refused: boolean
   onAccept: () => void
   onSignIn: () => void
   onRegister: () => void
@@ -144,7 +152,7 @@ interface ChoiceProps {
 }
 
 /** What the person can do with the invitation, given its status and who is signed in. */
-function Choice({ preview, signedInEmail, accepting, onAccept, onSignIn, onRegister, onSignOut }: ChoiceProps) {
+function Choice({ preview, signedInEmail, accepting, refused, onAccept, onSignIn, onRegister, onSignOut }: ChoiceProps) {
   const isInvitedAccount = signedInEmail !== null && sameAddress(signedInEmail, preview.email)
 
   if (preview.status === 'Expired' || preview.status === 'Revoked') {
@@ -155,6 +163,8 @@ function Choice({ preview, signedInEmail, accepting, onAccept, onSignIn, onRegis
       </Alert>
     )
   }
+
+  if (refused) return null
 
   if (signedInEmail === null) {
     return (
@@ -200,6 +210,11 @@ function Choice({ preview, signedInEmail, accepting, onAccept, onSignIn, onRegis
       Accept invitation
     </Button>
   )
+}
+
+/** The preview's query key; it holds the link, so each link has its own cached preview. */
+function previewKey(link: InvitationLink | null) {
+  return ['invitation', link] as const
 }
 
 async function previewInvitation(link: InvitationLink) {

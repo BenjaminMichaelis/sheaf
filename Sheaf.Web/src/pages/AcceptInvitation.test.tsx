@@ -126,7 +126,7 @@ describe('AcceptInvitation', () => {
     await waitFor(() => expect(heldInvitationLink()).toBeNull())
   })
 
-  it('AcceptInvitation_AcceptRefused_ShowsTheReason', async () => {
+  it('AcceptInvitation_AcceptRefused_ShowsTheReasonInsteadOfTheAcceptButton', async () => {
     mockApi({
       'GET /api/auth/user': () => json(signedInUser('Leader', [])),
       'POST /api/invitations/preview': () => json(preview()),
@@ -145,6 +145,8 @@ describe('AcceptInvitation', () => {
     await user.click(await screen.findByRole('button', { name: 'Accept invitation' }))
 
     expect(await screen.findByText(/Your account already belongs to another record at this church/)).toBeInTheDocument()
+    // The invitation is still Pending, but accepting again would only be refused again.
+    expect(screen.queryByRole('button', { name: 'Accept invitation' })).not.toBeInTheDocument()
     // Trying again won't change an Admin's decision, so later sign-ins don't come back here.
     await waitFor(() => expect(heldInvitationLink()).toBeNull())
   })
@@ -158,6 +160,18 @@ describe('AcceptInvitation', () => {
     renderAccept()
 
     expect(await screen.findByText(/This invitation link isn't valid/)).toBeInTheDocument()
+    await waitFor(() => expect(heldInvitationLink()).toBeNull())
+  })
+
+  it('AcceptInvitation_MalformedLink_ForgetsTheLink', async () => {
+    mockApi({
+      'GET /api/auth/user': () => json(signedOut),
+      'POST /api/invitations/preview': () =>
+        problem({ title: 'One or more validation errors occurred.', detail: 'The church is not valid.' }, 400),
+    })
+    renderAccept(`/invitations/accept?church=not-a-church#token=${TOKEN}`)
+
+    expect(await screen.findByText(/One or more validation errors occurred/)).toBeInTheDocument()
     await waitFor(() => expect(heldInvitationLink()).toBeNull())
   })
 

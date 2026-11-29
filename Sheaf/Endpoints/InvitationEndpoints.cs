@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using System.Diagnostics;
 using System.Security.Claims;
 
 using Microsoft.AspNetCore.Http.HttpResults;
@@ -119,7 +120,8 @@ internal static class InvitationEndpoints
             detail: "Ask your church's administrator to sort it out."),
         InvitationAcceptFailure.Conflict => TypedResults.Problem(statusCode: StatusCodes.Status409Conflict,
             type: InvitationProblems.ChangedType, title: "Something changed while accepting.", detail: "Try again."),
-        _ => NotFound()
+        InvitationAcceptFailure.NotFound => NotFound(),
+        _ => throw new UnreachableException($"Accepting failed without a known reason ({result.Failure}).")
     };
 
     private static ProblemHttpResult NotFound() => TypedResults.Problem(statusCode: StatusCodes.Status404NotFound,

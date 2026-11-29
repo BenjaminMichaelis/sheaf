@@ -42,7 +42,7 @@ function mockInvitationApi(initial: Invitation[]) {
       sent.push(body)
       items = [{ ...pending, id: 'i-2', email: body.email, role: body.role }, ...items]
 
-      return json(items[0], 201)
+      return json(items[0])
     },
     'POST /api/church/invitations/i-1/revoke': () => {
       revoked.push('i-1')

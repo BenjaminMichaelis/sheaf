@@ -29,8 +29,9 @@ export default function VerifyEmail() {
   const { enqueueSnackbar } = useSnackbar()
   const knowsCredentials = pendingVerification !== null
 
+  // Verifying signs in, which can re-render here before the navigation below lands; both must go to the same place.
   if (user?.isAuthenticated) {
-    return <Navigate to="/" replace />
+    return <Navigate to={pathAfterSignIn()} replace />
   }
 
   const handleSubmit = async (e: React.FormEvent) => {

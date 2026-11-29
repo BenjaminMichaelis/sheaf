@@ -221,6 +221,23 @@ public partial class InvitationTests : ChurchApiTestBase
     }
 
     [Test]
+    public async Task RevokeInvitation_Expired_ConflictAndStaysExpired()
+    {
+        Fixture f = await CreateFixtureAsync();
+        Person person = await AddPersonAsync(f, "Eli", "Lapsed");
+        InvitationResponse invitation = await InviteAsync(f, person, NewEmail());
+        Time.Advance(ChurchInvitation.Lifetime);
+
+        using HttpResponseMessage response = await TrackerRequestAsync(f.Client, f.Cookie, f.ChurchId, HttpMethod.Post,
+            $"/invitations/{invitation.Id}/revoke");
+
+        await AssertProblemAsync(response, HttpStatusCode.Conflict, InvitationProblems.NotPendingType);
+        InvitationResponse listed = (await ListAsync(f, person.Id)).Single();
+        await Assert.That(listed.Status).IsEqualTo(InvitationStatus.Expired);
+        await Assert.That(listed.RevokedAt).IsNull();
+    }
+
+    [Test]
     public async Task AcceptInvitation_AcceptedLinkOpenedAgain_OnlySelectsTheChurch()
     {
         Fixture f = await CreateFixtureAsync();
