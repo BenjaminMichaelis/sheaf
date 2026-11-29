@@ -2,23 +2,22 @@ import { useEffect, useRef, useState, type RefObject } from 'react'
 import { useParams } from 'react-router-dom'
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useSnackbar } from 'notistack'
-import {
-  Alert,
-  Box,
-  Button,
-  Chip,
-  FormControlLabel,
-  Link,
-  List,
-  ListItem,
-  ListItemButton,
-  ListItemText,
-  Paper,
-  Stack,
-  Switch,
-  TextField,
-  Typography,
-} from '@mui/material'
+import Alert from '@mui/material/Alert'
+import Box from '@mui/material/Box'
+import Button from '@mui/material/Button'
+import Chip from '@mui/material/Chip'
+import FormControlLabel from '@mui/material/FormControlLabel'
+import Link from '@mui/material/Link'
+import List from '@mui/material/List'
+import ListItem from '@mui/material/ListItem'
+import ListItemButton from '@mui/material/ListItemButton'
+import ListItemText from '@mui/material/ListItemText'
+import Paper from '@mui/material/Paper'
+import Stack from '@mui/material/Stack'
+import Switch from '@mui/material/Switch'
+import TextField from '@mui/material/TextField'
+import Typography from '@mui/material/Typography'
+import Container from '@mui/material/Container'
 import type { components } from '@/api/schema'
 import { Loading, RetryButton } from '@/components/Feedback'
 import HouseholdSection from '@/components/HouseholdSection'
@@ -75,7 +74,7 @@ function PersonPage({ churchId, personId }: { churchId: string; personId: string
   const shown = person.data
 
   return (
-    <Box sx={{ maxWidth: 720, mx: 'auto' }}>
+    <Container maxWidth="sm" disableGutters>
       <Stack direction="row" spacing={1} useFlexGap sx={{ alignItems: 'center', flexWrap: 'wrap', mb: 1 }}>
         <Typography ref={title} tabIndex={-1} variant="h4" component="h1" sx={{ outline: 'none' }}>
           {shown.name}
@@ -115,7 +114,7 @@ function PersonPage({ churchId, personId }: { churchId: string; personId: string
           <PersonAttendance churchId={churchId} personId={personId} />
         </>
       )}
-    </Box>
+    </Container>
   )
 }
 

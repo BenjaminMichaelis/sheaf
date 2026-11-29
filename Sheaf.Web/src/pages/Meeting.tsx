@@ -2,7 +2,18 @@ import { useEffect, useRef, useState, type RefObject } from 'react'
 import { useParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useSnackbar } from 'notistack'
-import { Alert, Box, Button, Link, List, ListItem, ListItemButton, ListItemText, Paper, Stack, Typography } from '@mui/material'
+import Alert from '@mui/material/Alert'
+import Box from '@mui/material/Box'
+import Button from '@mui/material/Button'
+import Link from '@mui/material/Link'
+import List from '@mui/material/List'
+import ListItem from '@mui/material/ListItem'
+import ListItemButton from '@mui/material/ListItemButton'
+import ListItemText from '@mui/material/ListItemText'
+import Paper from '@mui/material/Paper'
+import Stack from '@mui/material/Stack'
+import Typography from '@mui/material/Typography'
+import Container from '@mui/material/Container'
 import type { components } from '@/api/schema'
 import AttendeesConfirmDialog from '@/components/attendance/AttendeesConfirmDialog'
 import AttendeesEditor from '@/components/attendance/AttendeesEditor'
@@ -59,7 +70,7 @@ function MeetingPage({ churchId, groupId, sessionId }: { churchId: string; group
   const date = formatDate(shown.occurredOn)
 
   return (
-    <Box sx={{ maxWidth: 720, mx: 'auto' }}>
+    <Container maxWidth="sm" disableGutters>
       <Link href={`/groups/${groupId}`} variant="body2">
         {group.data ? `Back to ${group.data.name}` : 'Back to the group'}
       </Link>
@@ -82,7 +93,7 @@ function MeetingPage({ churchId, groupId, sessionId }: { churchId: string; group
       ) : (
         <MeetingDetails meeting={shown} correctButton={correctButton} onCorrect={() => setCorrecting(shown)} />
       )}
-    </Box>
+    </Container>
   )
 }
 

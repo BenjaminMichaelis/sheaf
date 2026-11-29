@@ -1,6 +1,16 @@
 import { useParams } from 'react-router-dom'
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
-import { Alert, Box, Button, Chip, List, ListItem, ListItemButton, ListItemText, Paper, Stack, Typography } from '@mui/material'
+import Alert from '@mui/material/Alert'
+import Button from '@mui/material/Button'
+import Chip from '@mui/material/Chip'
+import List from '@mui/material/List'
+import ListItem from '@mui/material/ListItem'
+import ListItemButton from '@mui/material/ListItemButton'
+import ListItemText from '@mui/material/ListItemText'
+import Paper from '@mui/material/Paper'
+import Stack from '@mui/material/Stack'
+import Typography from '@mui/material/Typography'
+import Container from '@mui/material/Container'
 import { Loading, RetryButton } from '@/components/Feedback'
 import PagedListFooter from '@/components/PagedList'
 import { pagedState } from '@/utils/paging'
@@ -36,7 +46,7 @@ function GroupPage({ churchId, groupId }: { churchId: string; groupId: string })
   const phase = phaseOf(group.data, new Date())
 
   return (
-    <Box sx={{ maxWidth: 720, mx: 'auto' }}>
+    <Container maxWidth="sm" disableGutters>
       <Stack direction="row" spacing={1} useFlexGap sx={{ alignItems: 'center', flexWrap: 'wrap', mb: 1 }}>
         <Typography variant="h4" component="h1">
           {group.data.name}
@@ -54,7 +64,7 @@ function GroupPage({ churchId, groupId }: { churchId: string; groupId: string })
       )}
 
       <Meetings churchId={churchId} groupId={groupId} />
-    </Box>
+    </Container>
   )
 }
 

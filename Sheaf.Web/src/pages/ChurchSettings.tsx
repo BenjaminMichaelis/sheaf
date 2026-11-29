@@ -1,7 +1,18 @@
 import { useEffect, useId, useRef, useState, type RefObject } from 'react'
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useSnackbar } from 'notistack'
-import { Alert, Box, Button, Chip, List, ListItem, ListItemText, Paper, Stack, TextField, Typography } from '@mui/material'
+import Alert from '@mui/material/Alert'
+import Box from '@mui/material/Box'
+import Button from '@mui/material/Button'
+import Chip from '@mui/material/Chip'
+import Container from '@mui/material/Container'
+import List from '@mui/material/List'
+import ListItem from '@mui/material/ListItem'
+import ListItemText from '@mui/material/ListItemText'
+import Paper from '@mui/material/Paper'
+import Stack from '@mui/material/Stack'
+import TextField from '@mui/material/TextField'
+import Typography from '@mui/material/Typography'
 import type { components } from '@/api/schema'
 import { Loading, RetryButton } from '@/components/Feedback'
 import PagedListFooter from '@/components/PagedList'
@@ -33,14 +44,14 @@ export default function ChurchSettings() {
   const manageLabels = can('manageChurch')
 
   return (
-    <Box sx={{ maxWidth: 720, mx: 'auto' }}>
+    <Container maxWidth="sm" disableGutters>
       <Typography variant="h4" component="h1" gutterBottom>
         Church settings
       </Typography>
       {!manageTypes && !manageLabels && <Typography color="text.secondary">Only Staff can change church settings.</Typography>}
       {manageLabels && <GroupLabelsSection churchId={church.churchId} />}
       {manageTypes && <GroupTypesSection churchId={church.churchId} />}
-    </Box>
+    </Container>
   )
 }
 
