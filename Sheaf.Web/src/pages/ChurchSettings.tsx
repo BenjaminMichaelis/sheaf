@@ -98,8 +98,9 @@ function GroupLabelsForm({ churchId, settings, heading }: GroupLabelsFormProps) 
       setOne(updated.groupLabel)
       setMany(updated.groupLabelPlural)
       enqueueSnackbar('Words for groups saved.', { variant: 'success' })
-      heading.current?.focus()
     },
+    // The buttons are disabled while saving, so focus goes to the section either way; a refusal's alert is announced.
+    onSettled: () => heading.current?.focus(),
   })
 
   const changed = one.trim() !== settings.groupLabel || many.trim() !== settings.groupLabelPlural
@@ -120,6 +121,8 @@ function GroupLabelsForm({ churchId, settings, heading }: GroupLabelsFormProps) 
           label="One group"
           value={one}
           onChange={event => setOne(event.target.value)}
+          // Locked while saving, since the saved words replace the fields once it is done.
+          disabled={save.isPending}
           helperText="For example, Village"
           slotProps={{ htmlInput: { maxLength: MAX_LABEL } }}
           sx={{ flex: '1 1 200px' }}
@@ -128,6 +131,7 @@ function GroupLabelsForm({ churchId, settings, heading }: GroupLabelsFormProps) 
           label="Several groups"
           value={many}
           onChange={event => setMany(event.target.value)}
+          disabled={save.isPending}
           helperText="For example, Villages"
           slotProps={{ htmlInput: { maxLength: MAX_LABEL } }}
           sx={{ flex: '1 1 200px' }}
@@ -168,13 +172,16 @@ function GroupTypesSection({ churchId }: { churchId: string }) {
   const state = pagedState(result)
   const [name, setName] = useState('')
   const [editing, setEditing] = useState<string | null>(null)
-  const [focusTarget, setFocusTarget] = useState<FocusTarget | null>(null)
+  // Set when a change starts or a row closes, read once the change is done or the row has closed.
+  const focusTarget = useRef<FocusTarget | null>(null)
   const nameField = useRef<HTMLInputElement>(null)
+  // Where focus goes when the button it should return to is gone, for example a type that moved to an unloaded page.
+  const heading = useRef<HTMLHeadingElement>(null)
   const controls = useRef(new Map<string, HTMLButtonElement>())
   // Set on the click itself, so a quick double click can't add the type twice before the mutation reports it is pending.
   const adding = useRef(false)
 
-  // Resolves once the list shows the change, so its buttons stay disabled until then and never act on an old name.
+  // Refetches the list, so a renamed type moves to where it sorts. The buttons stay disabled until it is done.
   const refresh = () => queryClient.invalidateQueries({ queryKey: groupTypesQuery(churchId).queryKey })
 
   const add = useMutation({
@@ -195,6 +202,10 @@ function GroupTypesSection({ churchId }: { churchId: string }) {
     // Left out, isRetired keeps the type as it is, so a rename never brings a retired type back.
     mutationFn: ({ type, name: newName, isRetired }: TypeChange) => updateGroupType(churchId, type.id, { name: newName, isRetired }),
     onSuccess: async (updated, { type, isRetired }) => {
+      // The saved type goes into the list straight away, so even if the refetch fails nothing acts on its old name.
+      queryClient.setQueryData(groupTypesQuery(churchId).queryKey, data =>
+        data && { ...data, pages: data.pages.map(page => ({ ...page, items: page.items.map(item => (item.id === updated.id ? updated : item)) })) },
+      )
       await refresh()
 
       if (isRetired === undefined) {
@@ -206,21 +217,20 @@ function GroupTypesSection({ churchId }: { churchId: string }) {
     },
     onSettled: (_, error, { type, isRetired }) => {
       // A failed rename stays open with its reason; anything else goes back to the button that was used.
-      if (!(error && isRetired === undefined)) setFocusTarget({ typeId: type.id, control: isRetired === undefined ? 'rename' : 'toggle' })
+      if (!(error && isRetired === undefined)) focusTarget.current = { typeId: type.id, control: isRetired === undefined ? 'rename' : 'toggle' }
     },
   })
 
-  // Focus moves once the target button exists and is enabled again, after the list has refreshed.
+  // Once the change is done, focus goes back to the button used, or to the section heading if that button is gone.
+  // It is tried once, so a button that only appears later never takes focus by surprise.
   useEffect(() => {
-    if (focusTarget === null || change.isPending) return
+    const target = focusTarget.current
 
-    const button = controls.current.get(`${focusTarget.typeId}:${focusTarget.control}`)
+    if (target === null || change.isPending) return
 
-    if (button) {
-      button.focus()
-      setFocusTarget(null)
-    }
-  }, [focusTarget, change.isPending, editing, state.items])
+    focusTarget.current = null
+    ;(controls.current.get(`${target.typeId}:${target.control}`) ?? heading.current)?.focus()
+  }, [change.isPending, editing])
 
   const submitAdd = () => {
     const trimmed = name.trim()
@@ -242,7 +252,7 @@ function GroupTypesSection({ churchId }: { churchId: string }) {
 
   return (
     <Box component="section" aria-labelledby={headingId}>
-      <Typography id={headingId} variant="h6" component="h2" sx={{ mt: 2, mb: 1 }}>
+      <Typography ref={heading} id={headingId} tabIndex={-1} variant="h6" component="h2" sx={{ mt: 2, mb: 1, outline: 'none' }}>
         {labels.one} types
       </Typography>
       <Typography color="text.secondary" sx={{ mb: 2 }}>
@@ -265,7 +275,8 @@ function GroupTypesSection({ churchId }: { churchId: string }) {
           size="small"
           error={add.isError}
           helperText={add.isError ? add.error.message : undefined}
-          slotProps={{ htmlInput: { maxLength: MAX_TYPE_NAME } }}
+          // Announced as it appears, since after Enter focus never leaves the field.
+          slotProps={{ htmlInput: { maxLength: MAX_TYPE_NAME }, formHelperText: { role: 'alert' } }}
           sx={{ flex: 1 }}
         />
         <Button type="submit" variant="contained" loading={add.isPending} disabled={!name.trim()}>
@@ -305,7 +316,7 @@ function GroupTypesSection({ churchId }: { churchId: string }) {
                   onCancel={() => {
                     change.reset()
                     setEditing(null)
-                    setFocusTarget({ typeId: type.id, control: 'rename' })
+                    focusTarget.current = { typeId: type.id, control: 'rename' }
                   }}
                   onSave={newName => startChange({ type, name: newName })}
                   onToggle={() => startChange({ type, name: type.name, isRetired: !type.isRetired })}
@@ -342,8 +353,13 @@ function GroupTypeRow({ type, divider, editing, busy, renaming, toggling, rename
   const register = (control: 'rename' | 'toggle') => (node: HTMLButtonElement | null) => {
     const key = `${type.id}:${control}`
 
-    if (node) controls.current.set(key, node)
-    else controls.current.delete(key)
+    if (!node) return
+
+    controls.current.set(key, node)
+
+    return () => {
+      controls.current.delete(key)
+    }
   }
 
   return (
@@ -416,7 +432,7 @@ function RenameType({ type, saving, busy, error, onSave, onCancel }: RenameTypeP
         autoFocus
         error={error !== null}
         helperText={error ?? undefined}
-        slotProps={{ htmlInput: { maxLength: MAX_TYPE_NAME } }}
+        slotProps={{ htmlInput: { maxLength: MAX_TYPE_NAME }, formHelperText: { role: 'alert' } }}
         sx={{ flex: '1 1 200px' }}
       />
       <Button type="submit" variant="contained" size="small" loading={saving} disabled={!trimmed || trimmed === type.name || busy}>

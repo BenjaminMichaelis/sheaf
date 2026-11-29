@@ -36,8 +36,8 @@ interface ApiOptions {
   refuseTypeChange?: () => Response
   /** Answers adding a type instead of saving it, to model a refusal. */
   refuseAdd?: () => Response
-  /** Answers reading the types instead of the stand-in, for example to fail or to hold a refresh. */
-  readTypes?: (read: number, answer: () => Response) => Response | Promise<Response>
+  /** Answers reading the types instead of the stand-in, for example to fail or to hold a refresh after a change. */
+  readTypes?: (afterChange: boolean, answer: () => Response) => Response | Promise<Response>
   /** Answers reading the settings instead of the stand-in. */
   readSettings?: (answer: () => Response) => Response | Promise<Response>
 }
@@ -52,7 +52,6 @@ function mockSettingsApi({ role = 'Staff', types = [], refuseTypeChange, refuseA
   const settingsSaves: ChurchSettingsRequest[] = []
   const created: GroupTypeRequest[] = []
   const changes: { id: string; body: GroupTypeRequest }[] = []
-  let typeReads = 0
 
   const changeRoute = (id: string): Handler => async request => {
     const body: GroupTypeRequest = await request.json()
@@ -97,9 +96,7 @@ function mockSettingsApi({ role = 'Staff', types = [], refuseTypeChange, refuseA
           ? problem(400, { title: INVALID_INPUT })
           : json({ items: [...stored].sort((a, b) => a.name.localeCompare(b.name)), nextOffset: null })
 
-      typeReads += 1
-
-      return readTypes ? readTypes(typeReads, answer) : answer()
+      return readTypes ? readTypes(changes.length > 0, answer) : answer()
     },
     'POST /api/church/group-types': async request => {
       const body: GroupTypeRequest = await request.json()
@@ -220,6 +217,7 @@ describe('ChurchSettings', () => {
 
     expect(await screen.findByText('Give the plural label too, or neither label.')).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Village types' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Words for groups' })).toHaveFocus()
   })
 
   it('GroupLabels_SettingsRefreshWhileTyping_KeepsWhatIsTyped', async () => {
@@ -241,9 +239,10 @@ describe('ChurchSettings', () => {
     mockSettingsApi({ role: 'Admin', readSettings: answer => (failing ? problem(500, { title: 'Settings unavailable.' }) : answer()) })
     const { user } = renderSettings()
 
-    const alert = await screen.findByText('Settings unavailable.')
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('Settings unavailable.')
     failing = false
-    await user.click(within(alert.closest('[role="alert"]') ?? alert).getByRole('button', { name: 'Retry' }))
+    await user.click(within(alert).getByRole('button', { name: 'Retry' }))
 
     expect(await screen.findByLabelText('One group')).toHaveValue('Village')
   })
@@ -270,9 +269,24 @@ describe('ChurchSettings', () => {
     await user.type(name, 'Juniors')
     await user.click(screen.getByRole('button', { name: 'Add' }))
 
-    expect(await screen.findByText(INVALID_INPUT)).toBeInTheDocument()
+    // Announced as it appears, and kept as the field's description.
+    expect(await screen.findByRole('alert')).toHaveTextContent(INVALID_INPUT)
+    expect(name).toHaveAccessibleDescription(INVALID_INPUT)
     expect(name).toHaveValue('Juniors')
     expect(name).toHaveFocus()
+  })
+
+  it('GroupTypes_AddRefusedThenAnotherChange_ClearsTheAddsReason', async () => {
+    mockSettingsApi({ types: [freshmen], refuseAdd: () => problem(400, { title: INVALID_INPUT }) })
+    const { user } = renderSettings()
+
+    await user.type(await screen.findByLabelText('New village type'), 'Juniors')
+    await user.click(screen.getByRole('button', { name: 'Add' }))
+    expect(await screen.findByText(INVALID_INPUT)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Retire Freshmen' }))
+
+    expect(await screen.findByText('Freshmen retired.')).toBeInTheDocument()
+    expect(screen.queryByText(INVALID_INPUT)).not.toBeInTheDocument()
   })
 
   it('GroupTypes_AddDoubleClicked_CreatesOneType', async () => {
@@ -294,9 +308,10 @@ describe('ChurchSettings', () => {
     mockSettingsApi({ types: [freshmen], readTypes: (_, answer) => (failing ? problem(500, { title: 'Types unavailable.' }) : answer()) })
     const { user } = renderSettings()
 
-    const alert = await screen.findByText('Types unavailable.')
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('Types unavailable.')
     failing = false
-    await user.click(within(alert.closest('[role="alert"]') ?? alert).getByRole('button', { name: 'Retry' }))
+    await user.click(within(alert).getByRole('button', { name: 'Retry' }))
 
     expect(within(await typesList()).getByText('Freshmen')).toBeInTheDocument()
   })
@@ -346,11 +361,18 @@ describe('ChurchSettings', () => {
 
   it('GroupTypes_RenamedThenRetired_RetiresUnderTheNewName', async () => {
     let release = () => {}
+    let held = false
 
     const { changes } = mockSettingsApi({
       types: [freshmen],
-      // The refresh after the rename is slow, as on a poor connection.
-      readTypes: (read, answer) => (read === 2 ? new Promise<Response>(resolve => (release = () => resolve(answer()))) : answer()),
+      // The first refresh after the rename is slow, as on a poor connection.
+      readTypes: (afterChange, answer) => {
+        if (!afterChange || held) return answer()
+
+        held = true
+
+        return new Promise<Response>(resolve => (release = () => resolve(answer())))
+      },
     })
 
     const { user } = renderSettings()
@@ -363,6 +385,23 @@ describe('ChurchSettings', () => {
     // Until the list shows the new name, nothing can act on the old one.
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled()
     release()
+    await user.click(await screen.findByRole('button', { name: 'Retire Juniors' }))
+
+    await waitFor(() => expect(changes).toHaveLength(2))
+    expect(changes[1]).toEqual({ id: 't1', body: { name: 'Juniors', isRetired: true } })
+  })
+
+  it('GroupTypes_RefreshFailsAfterRename_RetiresUnderTheNewName', async () => {
+    const { changes } = mockSettingsApi({
+      types: [freshmen],
+      readTypes: (afterChange, answer) => (afterChange ? problem(503, { title: 'Unavailable.' }) : answer()),
+    })
+
+    const { user } = renderSettings()
+
+    await user.click(await screen.findByRole('button', { name: 'Rename Freshmen' }))
+    await user.clear(screen.getByLabelText('New name for Freshmen'))
+    await user.type(screen.getByLabelText('New name for Freshmen'), 'Juniors{Enter}')
     await user.click(await screen.findByRole('button', { name: 'Retire Juniors' }))
 
     await waitFor(() => expect(changes).toHaveLength(2))
@@ -386,31 +425,18 @@ describe('ChurchSettings', () => {
   })
 
   it('GroupTypes_ChangeRefused_ShowsTheReasonOnItsRowUntilAnotherChange', async () => {
-    mockSettingsApi({ types: [freshmen], refuseTypeChange: () => problem(400, { title: INVALID_INPUT }) })
+    mockSettingsApi({ types: [freshmen, seniors], refuseTypeChange: () => problem(400, { title: INVALID_INPUT }) })
     const { user } = renderSettings()
 
     await user.click(await screen.findByRole('button', { name: 'Retire Freshmen' }))
 
     expect(await within(rowOf('Freshmen')).findByText(INVALID_INPUT)).toBeInTheDocument()
     expect(within(rowOf('Freshmen')).queryByText('Retired')).not.toBeInTheDocument()
+    expect(within(rowOf('Seniors')).queryByText(INVALID_INPUT)).not.toBeInTheDocument()
     await user.type(screen.getByLabelText('New village type'), 'Juniors')
     await user.click(screen.getByRole('button', { name: 'Add' }))
 
     expect(await screen.findByText('Juniors added.')).toBeInTheDocument()
     expect(screen.queryByText(INVALID_INPUT)).not.toBeInTheDocument()
-  })
-
-  it('GroupTypes_TypeAddedHere_CanBeRenamed', async () => {
-    const { changes } = mockSettingsApi()
-    const { user } = renderSettings()
-
-    await user.type(await screen.findByLabelText('New village type'), 'Juniors')
-    await user.click(screen.getByRole('button', { name: 'Add' }))
-    await user.click(await screen.findByRole('button', { name: 'Rename Juniors' }))
-    await user.clear(screen.getByLabelText('New name for Juniors'))
-    await user.type(screen.getByLabelText('New name for Juniors'), 'Freshmen{Enter}')
-
-    expect(await screen.findByRole('button', { name: 'Rename Freshmen' })).toBeInTheDocument()
-    expect(changes).toEqual([{ id: 't1', body: { name: 'Freshmen' } }])
   })
 })
