@@ -10,7 +10,7 @@ import { CHURCH_CONFLICT_PROBLEM_TYPE } from '@/services/apiClient'
 import { FIRST_CHURCH, SECOND_CHURCH, json, mockApi, renderApp, signedInUser } from '@/test/renderApp'
 import Groups from './Groups'
 
-type Group = components['schemas']['GroupResponse']
+type Group = components['schemas']['GroupListItemResponse']
 
 const day = 24 * 60 * 60 * 1000
 const villageSettings = { name: 'Church 1', timeZoneId: 'America/Chicago', groupLabel: 'Village', groupLabelPlural: 'Villages' }
@@ -24,6 +24,7 @@ function group(id: string, name: string, startsInDays: number, endsInDays: numbe
     startsAt: new Date(now + startsInDays * day).toISOString(),
     endsAt: endsInDays === null ? null : new Date(now + endsInDays * day).toISOString(),
     groupTypeId: null,
+    leaders: [],
     version: `v-${id}`,
   }
 }

@@ -170,6 +170,75 @@ export async function endGroup(churchId: string, groupId: string, version: strin
   return data
 }
 
+/** A group role whose assignments the API lists and changes under its own path. */
+export type AssignmentRole = 'members' | 'leaders'
+
+const ASSIGNMENTS_PAGE_SIZE = 200
+
+export function assignmentsKey(churchId: string, groupId: string) {
+  return ['church', churchId, 'groups', groupId, 'assignments'] as const
+}
+
+/** Everyone who has held `role` in the group, past, present and future, by when they started, one page at a time. */
+export function assignmentsQuery(churchId: string, groupId: string, role: AssignmentRole) {
+  return infiniteQueryOptions({
+    queryKey: [...assignmentsKey(churchId, groupId), role],
+    queryFn: async ({ pageParam, signal }) => {
+      const params = { path: { groupId }, query: { offset: pageParam, limit: ASSIGNMENTS_PAGE_SIZE } }
+
+      const { data } =
+        role === 'members'
+          ? await apiClient.GET('/api/church/groups/{groupId}/members', { params, headers: churchHeaders(churchId), signal })
+          : await apiClient.GET('/api/church/groups/{groupId}/leaders', { params, headers: churchHeaders(churchId), signal })
+
+      return toPage(data)
+    },
+    initialPageParam: 0,
+    getNextPageParam: lastPage => lastPage.nextOffset,
+  })
+}
+
+/** Adds someone not already in the group, in `role`, from `startsAt`. */
+export async function addAssignment(churchId: string, groupId: string, role: AssignmentRole, personId: string, startsAt: string) {
+  const options = { params: { path: { groupId } }, headers: churchHeaders(churchId), body: { personId, startsAt } }
+
+  const { data } =
+    role === 'members'
+      ? await apiClient.POST('/api/church/groups/{groupId}/members', options)
+      : await apiClient.POST('/api/church/groups/{groupId}/leaders', options)
+
+  if (!data) throw new Error('Assignment response is empty.')
+
+  return data
+}
+
+/** Records when someone stopped holding `role` in the group: `endsAt` is when their time in it ended. */
+export async function endAssignment(churchId: string, groupId: string, role: AssignmentRole, assignmentId: string, endsAt: string) {
+  const options = { params: { path: { groupId, assignmentId } }, headers: churchHeaders(churchId), body: { endsAt } }
+
+  const { data } =
+    role === 'members'
+      ? await apiClient.POST('/api/church/groups/{groupId}/members/{assignmentId}/end', options)
+      : await apiClient.POST('/api/church/groups/{groupId}/leaders/{assignmentId}/end', options)
+
+  if (!data) throw new Error('Assignment response is empty.')
+
+  return data
+}
+
+/** Moves someone's current assignment to `role` from `startsAt`, keeping the time in their old role as history. */
+export async function changeRole(churchId: string, groupId: string, assignmentId: string, role: components['schemas']['GroupRole'], startsAt: string) {
+  const { data } = await apiClient.POST('/api/church/groups/{groupId}/assignments/{assignmentId}/role', {
+    params: { path: { groupId, assignmentId } },
+    headers: churchHeaders(churchId),
+    body: { role, startsAt },
+  })
+
+  if (!data) throw new Error('Assignment response is empty.')
+
+  return data
+}
+
 /** The active people on the group's roster on `occurredOn` (YYYY-MM-DD in the church's zone), by name. */
 export function rosterQuery(churchId: string, groupId: string, occurredOn: string) {
   return queryOptions({

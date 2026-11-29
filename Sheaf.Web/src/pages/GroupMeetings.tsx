@@ -16,6 +16,7 @@ import Container from '@mui/material/Container'
 import type { components } from '@/api/schema'
 import { Loading, RetryButton } from '@/components/Feedback'
 import { EndGroupDialog, GroupFormDialog } from '@/components/GroupDialogs'
+import GroupRoster from '@/components/GroupRoster'
 import PagedListFooter from '@/components/PagedList'
 import { pagedState } from '@/utils/paging'
 import { useChurch } from '@/contexts/ChurchContext'
@@ -29,8 +30,8 @@ type Group = components['schemas']['GroupResponse']
 type GroupRequest = components['schemas']['GroupRequest']
 
 /**
- * A group's page: its recorded meetings, newest first, and recording a new one (#188 UI-ATT-07). Staff can also edit the
- * group and end it (UI-GRP-02, 04).
+ * A group's page: its people (UI-GRP-06), its recorded meetings, newest first, and recording a new one (#188 UI-ATT-07).
+ * Staff can also edit the group and end it (UI-GRP-02, 04).
  */
 export default function GroupMeetings() {
   const { groupId = '' } = useParams()
@@ -84,6 +85,10 @@ function GroupPage({ churchId, groupId }: { churchId: string; groupId: string })
           <ManageGroup churchId={churchId} group={group.data} timeZoneId={timeZoneId} focusPage={() => heading.current?.focus()} />
         )}
       </Stack>
+
+      {timeZoneId !== null && (
+        <GroupRoster churchId={churchId} group={group.data} timeZoneId={timeZoneId} groupWord={labels.one} manageLeaders={can('manageGroups')} />
+      )}
 
       <Meetings churchId={churchId} groupId={groupId} />
     </Container>
