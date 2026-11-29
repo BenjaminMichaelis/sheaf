@@ -57,7 +57,6 @@ var backend = builder.AddDotnetProject(
         "Sheaf-backend",
         "../Sheaf/Sheaf.csproj",
         options => options.ExcludeLaunchProfile = true)
-    .WithReference(db, ConnectionStrings.DatabaseKey)
     .WaitFor(db)
     .PublishAsAzureContainerApp((infra, app) => app.Template.Scale.MaxReplicas = 1);
 
@@ -81,6 +80,15 @@ if (!builder.ExecutionContext.IsPublishMode)
 
     backend.WithEnvironment("ASPNETCORE_ENVIRONMENT", "Development");
     backend.WithEnvironment("DOTNET_ENVIRONMENT", "Development");
+    // Set explicitly rather than with WithReference(db, ConnectionStrings.DatabaseKey): on this AddDotnetProject
+    // resource (Aspire 17.0.0) that left the backend without ConnectionStrings__Database and it failed to start,
+    // while the same call works on the migrations resource above.
+    backend.WithEnvironment(async context =>
+    {
+        context.EnvironmentVariables[$"ConnectionStrings__{ConnectionStrings.DatabaseKey}"] =
+            await db.Resource.GetConnectionStringAsync(context.CancellationToken)
+            ?? throw new InvalidOperationException($"Connection string '{ConnectionStrings.DatabaseKey}' could not be resolved.");
+    });
 
     // Planning Center is optional: an unset optional parameter is not prompted for and its variable is omitted, so
     // Sheaf reports the integration unconfigured. Production sets these through Infra (planning_center).
@@ -92,6 +100,10 @@ if (!builder.ExecutionContext.IsPublishMode)
         .WithEnvironment("PlanningCenter__RedirectUri", builder.AddParameter("planning-center-redirect-uri").AsOptional())
         .WithEnvironment("PlanningCenter__ReturnUrl", builder.AddParameter("planning-center-return-url").AsOptional())
         .WithEnvironment("PlanningCenter__UserAgent", builder.AddParameter("planning-center-user-agent").AsOptional());
+}
+else
+{
+    backend.WithEnvironment($"ConnectionStrings__{ConnectionStrings.DatabaseKey}", db);
 }
 
 backend.WithHttpEndpoint(port: 5285, targetPort: 5285, name: "http", env: "ASPNETCORE_HTTP_PORTS", isProxied: false);
