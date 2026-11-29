@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import type { components } from '@/api/schema'
 import GroupMeetings from '@/pages/GroupMeetings'
 import Groups from '@/pages/Groups'
-import { json, mockApi, renderApp, signedInUser, type ChurchRole } from '@/test/renderApp'
+import { FIRST_CHURCH, json, mockApi, renderApp, signedInUser, type ChurchRole } from '@/test/renderApp'
 import { churchDateOf, nextDate, startOfChurchDay } from '@/utils/dates'
 
 type Group = components['schemas']['GroupResponse']
@@ -38,15 +38,22 @@ interface ApiOptions {
   group?: Partial<Group>
   /** Answers a create, edit or end instead of saving it, to model a refusal. */
   refuse?: () => Response
+  /** When the first person joined; as the API does, a start after it is refused (400). */
+  joinedAt?: string
 }
 
+/** The API's titles (TrackerEndpoints). */
+const STALE = 'The resource changed since it was read. Reload it and retry.'
+const ENDED = 'The resource changed or the group has ended.'
+
 /** A stand-in that keeps the group and, as the API does, refuses a change sent with an old version (412). */
-function mockGroupApi({ role = 'Staff', group = {}, refuse }: ApiOptions = {}) {
+function mockGroupApi({ role = 'Staff', group = {}, refuse, joinedAt }: ApiOptions = {}) {
   let stored: Group = { ...village, ...group }
   let versions = 1
   const created: GroupRequest[] = []
   const edits: Sent[] = []
   const ends: Sent[] = []
+  let readFails = false
 
   const change = async (request: Request, sent: Sent[], apply: (body: GroupRequest & { endsAt: string }) => Partial<Group>) => {
     const body = await request.json()
@@ -55,7 +62,12 @@ function mockGroupApi({ role = 'Staff', group = {}, refuse }: ApiOptions = {}) {
 
     if (refuse) return refuse()
 
-    if (ifMatch !== `"${stored.version}"`) return problem(412, { title: 'The group changed.' })
+    // In the API's order: the version, then whether it has ended, then the rules for the change.
+    if (ifMatch !== `"${stored.version}"`) return problem(412, { title: STALE })
+
+    if (stored.endsAt !== null) return problem(409, { title: ENDED })
+
+    if (joinedAt && 'startsAt' in body && body.startsAt > joinedAt) return problem(400, { title: INVALID_INPUT })
 
     versions += 1
     stored = { ...stored, ...apply(body), version: `v${versions}` }
@@ -73,7 +85,7 @@ function mockGroupApi({ role = 'Staff', group = {}, refuse }: ApiOptions = {}) {
 
       return refuse ? refuse() : json({ ...body, id: 'g2', endsAt: null, groupTypeId: body.groupTypeId ?? null, version: 'v1' }, 201)
     },
-    'GET /api/church/groups/g1': () => json(stored),
+    'GET /api/church/groups/g1': () => (readFails ? problem(503, { title: 'Unavailable.' }) : json(stored)),
     'PUT /api/church/groups/g1': request => change(request, edits, body => ({ name: body.name, startsAt: body.startsAt, groupTypeId: body.groupTypeId ?? null })),
     'POST /api/church/groups/g1/end': request => change(request, ends, body => ({ endsAt: body.endsAt })),
     'GET /api/church/groups/g1/sessions': () => json({ items: [], nextOffset: null }),
@@ -86,7 +98,12 @@ function mockGroupApi({ role = 'Staff', group = {}, refuse }: ApiOptions = {}) {
     stored = { ...stored, ...changes, version: `v${versions}` }
   }
 
-  return { created, edits, ends, changeElsewhere }
+  /** Reading the group fails from now on, as when the network drops. */
+  const failReads = () => {
+    readFails = true
+  }
+
+  return { created, edits, ends, changeElsewhere, failReads }
 }
 
 function renderGroupsPage() {
@@ -192,11 +209,16 @@ describe('Group management', () => {
     expect(screen.queryByRole('button', { name: 'End village' })).not.toBeInTheDocument()
   })
 
-  it('GroupPage_EndedGroup_OffersEditButNotEnd', async () => {
-    mockGroupApi({ group: { endsAt: '2025-06-01T05:00:00Z' } })
+  it.each([
+    ['Ended', '2025-06-01T05:00:00Z', 'May 31, 2025'],
+    ['EndingLater', '2099-06-01T05:00:00Z', 'May 31, 2099'],
+  ])('GroupPage_Group%s_ShowsItsLastDayAndOffersNoChanges', async (_, endsAt, lastDay) => {
+    mockGroupApi({ group: { endsAt } })
     renderGroupPage()
 
-    expect(await screen.findByRole('button', { name: 'Edit' })).toBeInTheDocument()
+    // The API refuses edits and ends once a group has an end, even one still to come.
+    expect(await screen.findByText(`Last day: ${new Date(lastDay).toLocaleDateString(undefined, { dateStyle: 'medium' })}`)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'End village' })).not.toBeInTheDocument()
   })
 
@@ -287,7 +309,7 @@ describe('Group management', () => {
     expect(screen.queryByRole('button', { name: 'End village' })).not.toBeInTheDocument()
   })
 
-  it('EndGroup_Refused_ShowsTheReasonAndStaysOpen', async () => {
+  it('EndGroup_Refused_SaysWhatToFixAndStaysOpen', async () => {
     mockGroupApi({ refuse: () => problem(400, { title: INVALID_INPUT }) })
     const { user } = renderGroupPage()
 
@@ -295,8 +317,103 @@ describe('Group management', () => {
     const dialog = await screen.findByRole('dialog', { name: 'End Tuesday village?' })
     await user.click(within(dialog).getByRole('button', { name: 'End village' }))
 
-    expect(await within(dialog).findByText(INVALID_INPUT)).toBeInTheDocument()
+    expect(await within(dialog).findByText(/Pick a last day on or after its start/)).toBeInTheDocument()
     expect(screen.queryByText('Ended')).not.toBeInTheDocument()
+  })
+
+  it('EndGroup_LastDayToday_ShowsItsLastDayOffersNoMoreChangesAndMovesFocus', async () => {
+    const { ends } = mockGroupApi()
+    const { user } = renderGroupPage()
+
+    await user.click(await screen.findByRole('button', { name: 'End village' }))
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'End village' }))
+
+    // It carries on until today is over, so it isn't marked ended yet, but it shows when it stops.
+    expect(await screen.findByText(/^Last day: /)).toBeInTheDocument()
+    expect(screen.queryByText('Ended')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'End village' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument()
+    expect(ends[0]?.body).toEqual({ endsAt: startOfChurchDay(nextDate(churchDateOf(new Date(), TIME_ZONE)), TIME_ZONE) })
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Tuesday village' })).toHaveFocus())
+  })
+
+  it('EndGroup_GroupStartsLater_DefaultsToItsFirstDay', async () => {
+    mockGroupApi({ group: { startsAt: startOfChurchDay('2099-03-01', TIME_ZONE) } })
+    const { user } = renderGroupPage()
+
+    await user.click(await screen.findByRole('button', { name: 'End village' }))
+
+    expect(await screen.findByLabelText(/Last day/)).toHaveValue('2099-03-01')
+  })
+
+  it('EndGroup_ChangedElsewhere_SaysSoWithoutAnError', async () => {
+    const { changeElsewhere } = mockGroupApi()
+    const { user } = renderGroupPage()
+
+    await user.click(await screen.findByRole('button', { name: 'End village' }))
+    changeElsewhere({ name: 'Tuesday evening village' })
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'End village' }))
+
+    expect(await screen.findByText(/Someone changed this village since you opened it/)).toBeInTheDocument()
+    expect(screen.queryByText(STALE)).not.toBeInTheDocument()
+  })
+
+  it('EditGroup_StartAfterSomeoneJoined_SaysWhatToFix', async () => {
+    mockGroupApi({ joinedAt: '2025-02-01T06:00:00.000Z' })
+    const { user } = renderGroupPage()
+
+    await user.click(await screen.findByRole('button', { name: 'Edit' }))
+    await user.clear(await screen.findByLabelText(/Starts/))
+    await user.type(screen.getByLabelText(/Starts/), '2025-03-01')
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+
+    expect(await screen.findByText(/it can't be after anyone joined/)).toBeInTheDocument()
+    expect(screen.queryByText(INVALID_INPUT)).not.toBeInTheDocument()
+  })
+
+  it('EditGroup_RefusedThenClosed_OpensAgainWithoutTheReason', async () => {
+    mockGroupApi({ joinedAt: '2025-02-01T06:00:00.000Z' })
+    const { user } = renderGroupPage()
+
+    await user.click(await screen.findByRole('button', { name: 'Edit' }))
+    await user.clear(await screen.findByLabelText(/Starts/))
+    await user.type(screen.getByLabelText(/Starts/), '2025-03-01')
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByText(/it can't be after anyone joined/)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    await user.click(screen.getByRole('button', { name: 'Edit' }))
+
+    expect(await screen.findByLabelText(/Starts/)).toHaveValue('2025-01-01')
+    expect(screen.queryByText(/it can't be after anyone joined/)).not.toBeInTheDocument()
+  })
+
+  it('EditGroup_PageRefreshedWhileOpen_StillSendsTheVersionItOpenedWith', async () => {
+    const { edits, changeElsewhere } = mockGroupApi()
+    const { user, queryClient } = renderGroupPage()
+
+    await user.click(await screen.findByRole('button', { name: 'Edit' }))
+    changeElsewhere({ name: 'Tuesday evening village' })
+    // The page underneath picks up the change in the background, as on a window refocus.
+    await queryClient.refetchQueries({ queryKey: ['church', FIRST_CHURCH, 'groups', 'g1'] })
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+
+    expect(await screen.findByText(/Someone changed this village since you opened it/)).toBeInTheDocument()
+    expect(edits.map(edit => edit.ifMatch)).toEqual(['"v1"'])
+  })
+
+  it('EditGroup_ReloadFails_SaysSo', async () => {
+    const { changeElsewhere, failReads } = mockGroupApi()
+    const { user } = renderGroupPage()
+
+    await user.click(await screen.findByRole('button', { name: 'Edit' }))
+    changeElsewhere({ name: 'Tuesday evening village' })
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    await screen.findByText(/Someone changed this village since you opened it/)
+    failReads()
+    await user.click(screen.getByRole('button', { name: 'Reload' }))
+
+    expect(await screen.findByText(/It couldn't be reloaded: Unavailable\./)).toBeInTheDocument()
   })
 
   it('EndGroup_DoubleClicked_SendsOneEnd', async () => {

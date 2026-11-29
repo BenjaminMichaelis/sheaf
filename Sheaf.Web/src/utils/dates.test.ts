@@ -34,12 +34,19 @@ describe('startOfChurchDay', () => {
     ['2026-01-15', 'America/Chicago', '2026-01-15T06:00:00.000Z'],
     ['2026-07-15', 'America/Chicago', '2026-07-15T05:00:00.000Z'],
     ['2026-07-15', 'Pacific/Auckland', '2026-07-14T12:00:00.000Z'],
-    // Clocks change during these days (spring forward, fall back) but each still starts at its own midnight.
+    // Clocks change later on these days (spring forward, fall back), so each still starts at its own midnight.
     ['2026-03-08', 'America/Chicago', '2026-03-08T06:00:00.000Z'],
     ['2026-11-01', 'America/Chicago', '2026-11-01T05:00:00.000Z'],
-  ])('startOfChurchDay_%s_In%s_IsMidnightThere', (date, zone, instant) => {
+    // Auckland's clocks changed on the day before in UTC terms, so the offset read at UTC midnight is the old one.
+    ['2026-09-27', 'Pacific/Auckland', '2026-09-26T12:00:00.000Z'],
+    ['2026-04-05', 'Pacific/Auckland', '2026-04-04T11:00:00.000Z'],
+    // Santiago and Havana skip midnight on these days, so they begin when the clocks jump (as ChurchCalendarTests expects).
+    ['2026-09-06', 'America/Santiago', '2026-09-06T04:00:00.000Z'],
+    ['2026-03-08', 'America/Havana', '2026-03-08T05:00:00.000Z'],
+  ])('startOfChurchDay_%s_In%s_IsTheFirstInstantOfThatDate', (date, zone, instant) => {
     expect(startOfChurchDay(date, zone)).toBe(instant)
     expect(churchDateOf(instant, zone)).toBe(date)
+    expect(churchDateOf(new Date(Date.parse(instant) - 1), zone)).not.toBe(date)
   })
 })
 

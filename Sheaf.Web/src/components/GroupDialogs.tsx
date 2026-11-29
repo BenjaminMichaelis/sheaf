@@ -49,6 +49,7 @@ export function GroupFormDialog({ open, churchId, timeZoneId, groupWord, group, 
       {/* Mounted only while open, so each opening starts from the group as it is now. */}
       {open && (
         <GroupForm
+          key={group?.version ?? 'new'}
           churchId={churchId}
           timeZoneId={timeZoneId}
           groupWord={groupWord}
@@ -111,7 +112,8 @@ function GroupForm({ churchId, timeZoneId, groupWord, group, saving, error, noti
             helperText={group ? `It can't start after anyone joined.` : undefined}
             slotProps={{ inputLabel: { shrink: true } }}
           />
-          <TextField select label="Type" value={typeId} onChange={event => setTypeId(event.target.value)} disabled={saving}>
+          {/* Until the types load, the chosen one is kept but not shown, since there is no option for it yet. */}
+          <TextField select label="Type" value={offered.some(type => type.id === typeId) ? typeId : ''} onChange={event => setTypeId(event.target.value)} disabled={saving}>
             <MenuItem value="">No type</MenuItem>
             {offered.map(type => (
               <MenuItem key={type.id} value={type.id}>
@@ -154,9 +156,9 @@ interface EndGroupDialogProps {
  */
 export function EndGroupDialog({ open, timeZoneId, groupWord, group, saving, error, notice, onEnd, onClose }: EndGroupDialogProps) {
   return (
-    <Dialog open={open} onClose={saving ? undefined : onClose} fullWidth maxWidth="xs">
+    <Dialog open={open} onClose={saving ? undefined : onClose} fullWidth maxWidth="xs" aria-describedby="end-group-description">
       {open && (
-        <EndGroupForm timeZoneId={timeZoneId} groupWord={groupWord} group={group} saving={saving} error={error} notice={notice} onEnd={onEnd} onClose={onClose} />
+        <EndGroupForm key={group.version} timeZoneId={timeZoneId} groupWord={groupWord} group={group} saving={saving} error={error} notice={notice} onEnd={onEnd} onClose={onClose} />
       )}
     </Dialog>
   )
@@ -179,7 +181,7 @@ function EndGroupForm({ timeZoneId, groupWord, group, saving, error, notice, onE
       <DialogTitle>End {group.name}?</DialogTitle>
       <DialogContent>
         <Stack spacing={2}>
-          <DialogContentText>
+          <DialogContentText id="end-group-description">
             Its meetings, members and leaders stay as history. Once it has ended, its leaders can no longer take attendance for it.
           </DialogContentText>
           <TextField
@@ -189,7 +191,7 @@ function EndGroupForm({ timeZoneId, groupWord, group, saving, error, notice, onE
             onChange={event => setLastDay(event.target.value)}
             required
             disabled={saving}
-            helperText="Everyone's time in it must end by then."
+            helperText="No one can have joined or left after this day."
             slotProps={{ inputLabel: { shrink: true }, htmlInput: { min: firstDay } }}
           />
           {notice}

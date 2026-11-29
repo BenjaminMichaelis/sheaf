@@ -39,20 +39,35 @@ function zoneOffset(instant: number, timeZoneId: string) {
   const part = (type: Intl.DateTimeFormatPartTypes) => Number(parts.find(p => p.type === type)?.value ?? 0)
   const wallClock = Date.UTC(part('year'), part('month') - 1, part('day'), part('hour'), part('minute'), part('second'))
 
-  return wallClock - (instant - (instant % 1000))
+  return wallClock - Math.floor(instant / 1000) * 1000
 }
 
 /**
  * The instant a church calendar date (YYYY-MM-DD) begins in the church's zone, as an ISO string: the inverse of
- * churchDateOf. The zone's offset is read at the guess and again at the corrected instant, so a day on which the
- * clocks change still starts at its own midnight.
+ * churchDateOf, and the same instant as the API's ChurchCalendar.StartOf. Midnight there is found from the zone's
+ * offset, read twice for days on which the clocks change. Where the clocks skip midnight (as in Santiago), the day
+ * begins when they jump, the first instant on that date.
  */
 export function startOfChurchDay(date: string, timeZoneId: string): string {
   const { year, month, day } = partsOf(date)
   const midnightUtc = Date.UTC(year, month - 1, day)
   const first = midnightUtc - zoneOffset(midnightUtc, timeZoneId)
+  const midnight = midnightUtc - zoneOffset(first, timeZoneId)
 
-  return new Date(midnightUtc - zoneOffset(first, timeZoneId)).toISOString()
+  if (churchDateOf(new Date(midnight), timeZoneId) === date) return new Date(midnight).toISOString()
+
+  // Midnight doesn't exist that day, so this is still the day before; the jump comes within a few hours.
+  let before = midnight
+  let after = midnight + 6 * 60 * 60 * 1000
+
+  while (after - before > 1) {
+    const middle = Math.floor((before + after) / 2)
+
+    if (churchDateOf(new Date(middle), timeZoneId) === date) after = middle
+    else before = middle
+  }
+
+  return new Date(after).toISOString()
 }
 
 /** The calendar date after `date` (both YYYY-MM-DD). */

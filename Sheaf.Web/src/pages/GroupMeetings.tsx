@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useSnackbar } from 'notistack'
@@ -20,8 +20,8 @@ import PagedListFooter from '@/components/PagedList'
 import { pagedState } from '@/utils/paging'
 import { useChurch } from '@/contexts/ChurchContext'
 import { ApiError } from '@/services/apiClient'
-import { endGroup, groupQuery, groupTypesQuery, meetingsQuery, updateGroup } from '@/services/churchQueries'
-import { formatDate } from '@/utils/dates'
+import { endGroup, groupQuery, groupsQuery, groupTypesQuery, meetingsQuery, updateGroup } from '@/services/churchQueries'
+import { formatChurchDate, formatDate } from '@/utils/dates'
 import { offersAttendance, phaseOf } from '@/utils/groups'
 
 type Group = components['schemas']['GroupResponse']
@@ -43,6 +43,18 @@ export default function GroupMeetings() {
 function GroupPage({ churchId, groupId }: { churchId: string; groupId: string }) {
   const { labels, can, timeZoneId } = useChurch()
   const group = useQuery(groupQuery(churchId, groupId))
+  // Focus goes here once the group is ended here, since the dialog and the button that opened it are gone by then.
+  const heading = useRef<HTMLHeadingElement>(null)
+  const endedHere = useRef(false)
+  const endsAt = group.data?.endsAt ?? null
+
+  // Runs once the page shows the end, after the dialog has unmounted along with the buttons that offered it.
+  useEffect(() => {
+    if (!endedHere.current || endsAt === null) return
+
+    endedHere.current = false
+    heading.current?.focus()
+  }, [endsAt])
 
   // A failed background refresh keeps what is shown; only a group that never loaded shows the error.
   if (group.data === undefined) {
@@ -60,12 +72,16 @@ function GroupPage({ churchId, groupId }: { churchId: string; groupId: string })
   return (
     <Container maxWidth="sm" disableGutters>
       <Stack direction="row" spacing={1} useFlexGap sx={{ alignItems: 'center', flexWrap: 'wrap', mb: 1 }}>
-        <Typography variant="h4" component="h1">
+        <Typography ref={heading} tabIndex={-1} variant="h4" component="h1" sx={{ outline: 'none' }}>
           {group.data.name}
         </Typography>
         {phase === 'ended' && <Chip label="Ended" size="small" />}
       </Stack>
       <GroupType churchId={churchId} group={group.data} groupWord={labels.one} />
+      {/* An end can be set for a later day; until then the group carries on, so its last day is shown either way. */}
+      {endsAt !== null && timeZoneId !== null && (
+        <Typography color="text.secondary">Last day: {formatChurchDate(new Date(Date.parse(endsAt) - 1).toISOString(), timeZoneId)}</Typography>
+      )}
 
       <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap', my: 2 }}>
         {offersAttendance(phase, can) && (
@@ -73,7 +89,10 @@ function GroupPage({ churchId, groupId }: { churchId: string; groupId: string })
             Take attendance
           </Button>
         )}
-        {can('manageGroups') && timeZoneId !== null && <ManageGroup churchId={churchId} group={group.data} timeZoneId={timeZoneId} ended={phase === 'ended'} />}
+        {/* The API refuses changes to a group once it has an end, so they are offered only before. */}
+        {can('manageGroups') && timeZoneId !== null && endsAt === null && (
+          <ManageGroup churchId={churchId} group={group.data} timeZoneId={timeZoneId} onEnded={() => (endedHere.current = true)} />
+        )}
       </Stack>
 
       <Meetings churchId={churchId} groupId={groupId} />
@@ -93,11 +112,30 @@ function GroupType({ churchId, group, groupWord }: { churchId: string; group: Gr
   )
 }
 
+/** Why the API refused a change, in words about what to fix; a version mismatch (412) is shown separately. */
+function reasonFor(error: Error | null, invalid: string) {
+  if (error === null || isStale(error)) return null
+
+  return error instanceof ApiError && error.status === 400 ? invalid : error.message
+}
+
+/** Whether the API refused a change because the group changed since it was read. */
+const isStale = (error: Error | null) => error instanceof ApiError && error.status === 412
+
+interface ManageGroupProps {
+  churchId: string
+  group: Group
+  timeZoneId: string
+  /** Called when the group is ended, just before the page shows it and these buttons go. */
+  onEnded: () => void
+}
+
 /** Editing the group and ending it, for Staff. Each change is checked against the group as it was when opened. */
-function ManageGroup({ churchId, group, timeZoneId, ended }: { churchId: string; group: Group; timeZoneId: string; ended: boolean }) {
+function ManageGroup({ churchId, group, timeZoneId, onEnded }: ManageGroupProps) {
   const { labels } = useChurch()
   const queryClient = useQueryClient()
   const { enqueueSnackbar } = useSnackbar()
+  const word = labels.one.toLowerCase()
   // The group as it was when a dialog opened; its version is what a change is checked against.
   const [editing, setEditing] = useState<Group | null>(null)
   const [ending, setEnding] = useState<Group | null>(null)
@@ -113,8 +151,17 @@ function ManageGroup({ churchId, group, timeZoneId, ended }: { churchId: string;
 
   const saved = (updated: Group, message: string) => {
     queryClient.setQueryData(groupQuery(churchId, group.id).queryKey, updated)
-    void queryClient.invalidateQueries({ queryKey: ['church', churchId, 'groups', 'list'] })
+    void queryClient.invalidateQueries({ queryKey: groupsQuery(churchId).queryKey })
+    // People's pages list their groups with the group's name and end.
+    void queryClient.invalidateQueries({ queryKey: ['church', churchId, 'people'] })
     enqueueSnackbar(message, { variant: 'success' })
+  }
+
+  // Losing access or the group means the page is out of date, so it is refreshed to show that.
+  const refused = (error: Error) => {
+    if (error instanceof ApiError && (error.status === 403 || error.status === 404)) {
+      void queryClient.invalidateQueries({ queryKey: groupQuery(churchId, group.id).queryKey })
+    }
   }
 
   const edit = useMutation({
@@ -123,6 +170,7 @@ function ManageGroup({ churchId, group, timeZoneId, ended }: { churchId: string;
       saved(updated, `${updated.name} saved.`)
       setEditing(null)
     },
+    onError: refused,
     onSettled: () => {
       sending.current = false
     },
@@ -131,80 +179,81 @@ function ManageGroup({ churchId, group, timeZoneId, ended }: { churchId: string;
   const end = useMutation({
     mutationFn: ({ snapshot, endsAt }: { snapshot: Group; endsAt: string }) => endGroup(churchId, snapshot.id, snapshot.version, endsAt),
     onSuccess: updated => {
+      // Before the page shows the end, which takes these buttons and the dialog away.
+      onEnded()
       saved(updated, `${updated.name} ended.`)
       setEnding(null)
     },
+    onError: refused,
     onSettled: () => {
       sending.current = false
     },
   })
 
+  // Starts a refused change again from the group as it is now.
+  const reload = useMutation({
+    mutationFn: async (restart: (fresh: Group) => void) => ({ restart, fresh: await queryClient.query({ ...groupQuery(churchId, group.id), staleTime: 0 }) }),
+    onSuccess: ({ restart, fresh }) => {
+      edit.reset()
+      end.reset()
+      restart(fresh)
+    },
+  })
+
   /** For a refusal because someone changed the group meanwhile: says so and offers to start again from it as it is now. */
-  const changedElsewhere = (error: Error | null, restart: (fresh: Group) => void, reset: () => void) =>
-    error instanceof ApiError && error.status === 412 ? (
+  const changedElsewhere = (error: Error | null, restart: (fresh: Group) => void) =>
+    isStale(error) ? (
       <Alert
         severity="warning"
         action={
-          <Button
-            color="inherit"
-            size="small"
-            onClick={async () => {
-              const fresh = await queryClient.fetchQuery({ ...groupQuery(churchId, group.id), staleTime: 0 })
-              reset()
-              restart(fresh)
-            }}
-          >
+          <Button color="inherit" size="small" loading={reload.isPending} onClick={() => reload.mutate(restart)}>
             Reload
           </Button>
         }
       >
-        Someone changed this {labels.one.toLowerCase()} since you opened it, or people joined or left. Reload to see it as it is now, then try again.
+        {reload.error
+          ? `It couldn't be reloaded: ${reload.error.message}`
+          : `Someone changed this ${word} since you opened it, or people joined or left. Reload to see it as it is now, then try again.`}
       </Alert>
     ) : null
 
-  const errorOf = (error: Error | null) => (error && !(error instanceof ApiError && error.status === 412) ? error.message : null)
+  const close = (setOpen: (group: Group | null) => void, reset: () => void) => () => {
+    reset()
+    reload.reset()
+    setOpen(null)
+  }
 
   return (
     <>
       <Button variant="outlined" onClick={() => setEditing(group)}>
         Edit
       </Button>
-      {!ended && (
-        <Button color="error" onClick={() => setEnding(group)}>
-          End {labels.one.toLowerCase()}
-        </Button>
-      )}
+      <Button color="error" onClick={() => setEnding(group)}>
+        End {word}
+      </Button>
 
       <GroupFormDialog
-        key={editing?.version}
         open={editing !== null}
         churchId={churchId}
         timeZoneId={timeZoneId}
         groupWord={labels.one}
         group={editing ?? group}
         saving={edit.isPending}
-        error={errorOf(edit.error)}
-        notice={changedElsewhere(edit.error, setEditing, edit.reset)}
+        error={reasonFor(edit.error, `Check the start: it can't be after anyone joined, and a retired type can't be newly given.`)}
+        notice={changedElsewhere(edit.error, setEditing)}
         onSave={request => editing && send(() => edit.mutate({ snapshot: editing, request }))}
-        onClose={() => {
-          edit.reset()
-          setEditing(null)
-        }}
+        onClose={close(setEditing, edit.reset)}
       />
       <EndGroupDialog
-        key={ending?.version}
         open={ending !== null}
         timeZoneId={timeZoneId}
         groupWord={labels.one}
         group={ending ?? group}
         saving={end.isPending}
-        error={errorOf(end.error)}
-        notice={changedElsewhere(end.error, setEnding, end.reset)}
+        error={reasonFor(end.error, `Pick a last day on or after its start, and on or after the day anyone last joined or left.`)}
+        notice={changedElsewhere(end.error, setEnding)}
         onEnd={endsAt => ending && send(() => end.mutate({ snapshot: ending, endsAt }))}
-        onClose={() => {
-          end.reset()
-          setEnding(null)
-        }}
+        onClose={close(setEnding, end.reset)}
       />
     </>
   )
