@@ -22,7 +22,13 @@ public interface IGroupService
 
 public sealed class GroupService(ApplicationDbContext db, TrackerScope scope) : IGroupService
 {
-    private static GroupResponse Response(Group g) => new(g.Id, g.Name, g.StartsAt, g.EndsAt, g.GroupTypeId, g.Version);
+    private async Task<GroupResponse> ResponseAsync(Group g, CancellationToken ct)
+    {
+        var typeName = g.GroupTypeId is { } typeId
+            ? await db.GroupTypes.Where(t => t.Id == typeId).Select(t => t.Name).SingleAsync(ct)
+            : null;
+        return new(g.Id, g.Name, g.StartsAt, g.EndsAt, g.GroupTypeId, typeName, g.Version);
+    }
 
     public async Task<PagedResponse<GroupTypeResponse>> GetTypesAsync(PageRequest page, CancellationToken ct)
     {
@@ -75,12 +81,15 @@ public sealed class GroupService(ApplicationDbContext db, TrackerScope scope) : 
                 })
                 .ToArrayAsync(ct))
             .ToLookup(x => x.GroupId, x => x.Leader);
+        var typeIds = groups.Items.Select(g => g.GroupTypeId).OfType<Guid>().Distinct().ToArray();
+        var typeNames = await db.GroupTypes.Where(t => typeIds.Contains(t.Id)).ToDictionaryAsync(t => t.Id, t => t.Name, ct);
         return new(
-            [.. groups.Items.Select(g => new GroupListItemResponse(g.Id, g.Name, g.StartsAt, g.EndsAt, g.GroupTypeId, [.. leaders[g.Id]], g.Version))],
+            [.. groups.Items.Select(g => new GroupListItemResponse(g.Id, g.Name, g.StartsAt, g.EndsAt, g.GroupTypeId,
+                g.GroupTypeId is { } typeId ? typeNames[typeId] : null, [.. leaders[g.Id]], g.Version))],
             groups.NextOffset);
     }
 
-    public async Task<GroupResponse> GetGroupAsync(Guid id, CancellationToken ct) => Response((await scope.GroupAsync(id, GroupPermission.View, ct)).Group);
+    public async Task<GroupResponse> GetGroupAsync(Guid id, CancellationToken ct) => await ResponseAsync((await scope.GroupAsync(id, GroupPermission.View, ct)).Group, ct);
 
     private async Task SetGroupAsync(Group group, GroupRequest request, CancellationToken ct)
     {
@@ -106,7 +115,7 @@ public sealed class GroupService(ApplicationDbContext db, TrackerScope scope) : 
         await SetGroupAsync(group, request, ct);
         db.Groups.Add(group);
         await scope.SaveAsync(ct);
-        return Response(group);
+        return await ResponseAsync(group, ct);
     }
 
     public async Task<GroupResponse> UpdateGroupAsync(Guid id, Guid expectedVersion, GroupRequest request, CancellationToken ct)
@@ -120,7 +129,7 @@ public sealed class GroupService(ApplicationDbContext db, TrackerScope scope) : 
         await SetGroupAsync(group, request, ct);
         group.Version = Guid.NewGuid();
         await scope.SaveAsync(ct, TrackerFailure.PreconditionFailed);
-        return Response(group);
+        return await ResponseAsync(group, ct);
     }
 
     public async Task<GroupResponse> EndGroupAsync(Guid id, Guid expectedVersion, EndRequest request, CancellationToken ct)
@@ -135,6 +144,6 @@ public sealed class GroupService(ApplicationDbContext db, TrackerScope scope) : 
         group.EndsAt = request.EndsAt;
         group.Version = Guid.NewGuid();
         await scope.SaveAsync(ct, TrackerFailure.PreconditionFailed);
-        return Response(group);
+        return await ResponseAsync(group, ct);
     }
 }

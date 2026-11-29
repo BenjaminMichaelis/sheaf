@@ -12,7 +12,7 @@ type Group = components['schemas']['GroupResponse']
 type SessionSummary = components['schemas']['SessionSummaryResponse']
 
 const settings = { name: 'Church 1', timeZoneId: 'America/Chicago', groupLabel: 'Village', groupLabelPlural: 'Villages' }
-const village: Group = { id: 'g1', name: 'Tuesday village', startsAt: '2025-01-01T12:00:00Z', endsAt: null, groupTypeId: null, version: 'v1' }
+const village: Group = { id: 'g1', name: 'Tuesday village', startsAt: '2025-01-01T12:00:00Z', endsAt: null, groupTypeId: null, groupTypeName: null, version: 'v1' }
 
 function renderGroup(group: Partial<Group>, meetings: SessionSummary[], role: 'Leader' | 'Staff' = 'Leader') {
   mockApi({

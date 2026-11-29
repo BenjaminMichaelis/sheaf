@@ -865,6 +865,7 @@ export interface components {
             endsAt: null | string;
             /** Format: uuid */
             groupTypeId: null | string;
+            groupTypeName: null | string;
             leaders: components["schemas"]["SessionPersonResponse"][];
             /** Format: uuid */
             version: string;
@@ -886,6 +887,7 @@ export interface components {
             endsAt: null | string;
             /** Format: uuid */
             groupTypeId: null | string;
+            groupTypeName: null | string;
             /** Format: uuid */
             version: string;
         };

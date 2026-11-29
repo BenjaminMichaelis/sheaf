@@ -17,7 +17,7 @@ type ProblemDetails = components['schemas']['HttpValidationProblemDetails']
 
 const TIME_ZONE = 'America/Chicago'
 const settings = { name: 'Church 1', timeZoneId: TIME_ZONE, groupLabel: 'Village', groupLabelPlural: 'Villages' }
-const village: Group = { id: 'g1', name: 'Tuesday village', startsAt: '2025-01-01T12:00:00Z', endsAt: null, groupTypeId: null, version: 'v1' }
+const village: Group = { id: 'g1', name: 'Tuesday village', startsAt: '2025-01-01T12:00:00Z', endsAt: null, groupTypeId: null, groupTypeName: null, version: 'v1' }
 const youngAdults: GroupType = { id: 't1', name: 'Young adults', isRetired: false }
 const freshmen: GroupType = { id: 't2', name: 'Freshmen', isRetired: true }
 const seniors: GroupType = { id: 't3', name: 'Seniors', isRetired: true }
@@ -50,7 +50,9 @@ const ENDED = 'The resource changed or the group has ended.'
 
 /** A stand-in that keeps the group and, as the API does, refuses a change sent with an old version (412). */
 function mockGroupApi({ role = 'Staff', group = {}, refuse, joinedAt, typesFail = false }: ApiOptions = {}) {
-  let stored: Group = { ...village, ...group }
+  // As the API does, a group answers with its type's name.
+  const typeName = (id: string | null | undefined) => [youngAdults, freshmen, seniors].find(type => type.id === id)?.name ?? null
+  let stored: Group = { ...village, ...group, groupTypeName: typeName(group.groupTypeId) }
   let versions = 1
   const created: GroupRequest[] = []
   const edits: Sent[] = []
@@ -86,14 +88,14 @@ function mockGroupApi({ role = 'Staff', group = {}, refuse, joinedAt, typesFail 
       const body: GroupRequest = await request.json()
       created.push(body)
 
-      return refuse ? refuse() : json({ ...body, id: 'g2', endsAt: null, groupTypeId: body.groupTypeId ?? null, version: 'v1' }, 201)
+      return refuse ? refuse() : json({ ...body, id: 'g2', endsAt: null, groupTypeId: body.groupTypeId ?? null, groupTypeName: typeName(body.groupTypeId), version: 'v1' }, 201)
     },
     'GET /api/church/groups/g1': () => {
       if (gone) return problem(404, { title: 'Not found.' })
 
       return readFails ? problem(503, { title: 'Unavailable.' }) : json(stored)
     },
-    'PUT /api/church/groups/g1': request => change(request, edits, body => ({ name: body.name, startsAt: body.startsAt, groupTypeId: body.groupTypeId ?? null })),
+    'PUT /api/church/groups/g1': request => change(request, edits, body => ({ name: body.name, startsAt: body.startsAt, groupTypeId: body.groupTypeId ?? null, groupTypeName: typeName(body.groupTypeId) })),
     'POST /api/church/groups/g1/end': request => change(request, ends, body => ({ endsAt: body.endsAt })),
     'GET /api/church/groups/g1/sessions': () => json({ items: [], nextOffset: null }),
     'GET /api/church/group-types': () =>
