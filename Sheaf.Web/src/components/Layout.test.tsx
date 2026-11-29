@@ -37,7 +37,21 @@ describe('Layout', () => {
     await user.click(screen.getByRole('button', { name: 'Open navigation' }))
     const nav = screen.getByRole('navigation', { name: 'Main' })
     expect(await within(nav).findByText('Villages')).toBeInTheDocument()
+    expect(within(nav).queryByRole('link', { name: 'Church settings' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /switch church/ })).not.toBeInTheDocument()
+  })
+
+  it.each(['Staff', 'Admin'] as const)('Layout_SignedInAs%s_OffersChurchSettings', async role => {
+    mockApi({
+      'GET /api/auth/user': () => json(signedInUser(role)),
+      'GET /api/church/settings': () => json(villageSettings),
+    })
+
+    const { user } = renderLayout()
+
+    await user.click(await screen.findByRole('button', { name: 'Open navigation' }))
+    const nav = screen.getByRole('navigation', { name: 'Main' })
+    expect(within(nav).getByRole('link', { name: 'Church settings' })).toHaveAttribute('href', '/settings')
   })
 
   it('Layout_SignedInToSeveralChurches_SwitchesToChosenChurch', async () => {

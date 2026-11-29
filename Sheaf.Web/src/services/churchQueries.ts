@@ -7,6 +7,17 @@ const GROUPS_PAGE_SIZE = 50
 // Every church query's key is ['church', churchId, ...], and each request sends that church explicitly, so data cached
 // for one church can never be shown, or asked for, under another.
 
+/** One page of a paged API response, as the API sends it. */
+interface PageResponse<T> {
+  items: T[]
+  nextOffset: null | number | string
+}
+
+/** A page for TanStack Query's infinite queries: an empty page when the body is missing, and the next offset as a number. */
+function toPage<T>(data: PageResponse<T> | undefined) {
+  return { items: data?.items ?? [], nextOffset: data?.nextOffset == null ? null : Number(data.nextOffset) }
+}
+
 /** True for a cached query that belongs to a church other than `churchId` (or to any church, when `churchId` is null). */
 export function isOtherChurchQuery(queryKey: QueryKey, churchId: string | null) {
   return queryKey[0] === 'church' && queryKey[1] !== churchId
@@ -29,6 +40,60 @@ export function churchSettingsQuery(churchId: string | null) {
   })
 }
 
+type ChurchSettingsRequest = components['schemas']['ChurchSettingsRequest']
+
+/** Replaces the church's settings (Admins only). Labels left out go back to Group and Groups. */
+export async function updateChurchSettings(churchId: string, request: ChurchSettingsRequest) {
+  const { data } = await apiClient.PUT('/api/church/settings', { headers: churchHeaders(churchId), body: request })
+
+  if (!data) throw new Error('Church settings response is empty.')
+
+  return data
+}
+
+const GROUP_TYPES_PAGE_SIZE = 200
+
+/** The church's group types, retired ones included, by name, one page at a time. */
+export function groupTypesQuery(churchId: string) {
+  return infiniteQueryOptions({
+    queryKey: ['church', churchId, 'group-types'],
+    queryFn: async ({ pageParam, signal }) => {
+      const { data } = await apiClient.GET('/api/church/group-types', {
+        params: { query: { offset: pageParam, limit: GROUP_TYPES_PAGE_SIZE } },
+        headers: churchHeaders(churchId),
+        signal,
+      })
+
+      return toPage(data)
+    },
+    initialPageParam: 0,
+    getNextPageParam: lastPage => lastPage.nextOffset,
+  })
+}
+
+type GroupTypeRequest = components['schemas']['GroupTypeRequest']
+
+export async function createGroupType(churchId: string, request: GroupTypeRequest) {
+  const { data } = await apiClient.POST('/api/church/group-types', { headers: churchHeaders(churchId), body: request })
+
+  if (!data) throw new Error('Group type response is empty.')
+
+  return data
+}
+
+/** Renames a group type, and retires it or brings it back when `isRetired` is given (left out, it stays as it is). */
+export async function updateGroupType(churchId: string, groupTypeId: string, request: GroupTypeRequest) {
+  const { data } = await apiClient.PUT('/api/church/group-types/{id}', {
+    params: { path: { id: groupTypeId } },
+    headers: churchHeaders(churchId),
+    body: request,
+  })
+
+  if (!data) throw new Error('Group type response is empty.')
+
+  return data
+}
+
 /** The groups the user can reach, one page at a time. */
 export function groupsQuery(churchId: string) {
   return infiniteQueryOptions({
@@ -41,7 +106,7 @@ export function groupsQuery(churchId: string) {
         signal,
       })
 
-      return { items: data?.items ?? [], nextOffset: data?.nextOffset == null ? null : Number(data.nextOffset) }
+      return toPage(data)
     },
     initialPageParam: 0,
     getNextPageParam: lastPage => lastPage.nextOffset,
@@ -139,7 +204,7 @@ export function meetingsQuery(churchId: string, groupId: string) {
         signal,
       })
 
-      return { items: data?.items ?? [], nextOffset: data?.nextOffset == null ? null : Number(data.nextOffset) }
+      return toPage(data)
     },
     initialPageParam: 0,
     getNextPageParam: lastPage => lastPage.nextOffset,
@@ -234,7 +299,7 @@ export function personAttendanceQuery(churchId: string, personId: string) {
         signal,
       })
 
-      return { items: data?.items ?? [], nextOffset: data?.nextOffset == null ? null : Number(data.nextOffset) }
+      return toPage(data)
     },
     initialPageParam: 0,
     getNextPageParam: lastPage => lastPage.nextOffset,
