@@ -392,19 +392,22 @@ function GroupTypeRow({ type, divider, editing, busy, renaming, toggling, rename
         <>
           <ListItemText primary={type.name} sx={{ flex: '1 1 160px' }} />
           {type.isRetired && <Chip label="Retired" size="small" />}
-          <Button size="small" aria-label={`Rename ${type.name}`} disabled={busy} ref={register('rename')} onClick={onRename}>
-            Rename
-          </Button>
-          <Button
-            size="small"
-            aria-label={`${type.isRetired ? 'Bring back' : 'Retire'} ${type.name}`}
-            loading={toggling}
-            disabled={busy}
-            ref={register('toggle')}
-            onClick={onToggle}
-          >
-            {type.isRetired ? 'Bring back' : 'Retire'}
-          </Button>
+          {/* Kept together, so on a phone they wrap as a pair rather than one at a time. */}
+          <Box sx={{ display: 'flex', gap: 1 }}>
+            <Button size="small" aria-label={`Rename ${type.name}`} disabled={busy} ref={register('rename')} onClick={onRename}>
+              Rename
+            </Button>
+            <Button
+              size="small"
+              aria-label={`${type.isRetired ? 'Bring back' : 'Retire'} ${type.name}`}
+              loading={toggling}
+              disabled={busy}
+              ref={register('toggle')}
+              onClick={onToggle}
+            >
+              {type.isRetired ? 'Bring back' : 'Retire'}
+            </Button>
+          </Box>
           {toggleError && (
             <Alert severity="error" sx={{ flexBasis: '100%' }}>
               {toggleError}
@@ -458,12 +461,14 @@ function RenameType({ type, saving, busy, error, onSave, onCancel }: RenameTypeP
         slotProps={{ htmlInput: { maxLength: MAX_TYPE_NAME }, formHelperText: { role: 'alert' } }}
         sx={{ flex: '1 1 200px' }}
       />
-      <Button type="submit" variant="contained" size="small" loading={saving} disabled={!trimmed || trimmed === type.name || busy}>
-        Save
-      </Button>
-      <Button size="small" onClick={onCancel} disabled={busy}>
-        Cancel
-      </Button>
+      <Box sx={{ display: 'flex', gap: 1 }}>
+        <Button type="submit" variant="contained" size="small" loading={saving} disabled={!trimmed || trimmed === type.name || busy}>
+          Save
+        </Button>
+        <Button size="small" onClick={onCancel} disabled={busy}>
+          Cancel
+        </Button>
+      </Box>
     </Box>
   )
 }
