@@ -330,6 +330,6 @@ describe('Groups list details', () => {
 
     renderApp(<Groups />, '/groups')
 
-    expect(await screen.findByText(new RegExp(`· ${shown.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`))).toBeInTheDocument()
+    expect(await screen.findByText((_, element) => element?.tagName === 'P' && (element.textContent ?? '').endsWith(`· ${shown}`))).toBeInTheDocument()
   })
 })

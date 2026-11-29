@@ -32,6 +32,9 @@ const problem = (status: number, title: string) =>
   new Response(JSON.stringify({ status, title } satisfies ProblemDetails), { status, headers: { 'content-type': 'application/problem+json' } })
 
 const day = (instant: string) => formatChurchDate(instant, TIME_ZONE)
+
+/** An instant as a number, so instants written differently (with or without milliseconds) compare as the API does. */
+const at = (instant: string) => Date.parse(instant)
 const today = () => churchDateOf(new Date(), TIME_ZONE)
 
 interface ApiOptions {
@@ -62,7 +65,7 @@ function mockRosterApi({ role = 'Staff', group = {}, assignments = [lena, max, p
 
     return readsFail
       ? problem(503, 'Unavailable.')
-      : json({ items: stored.filter(a => a.role === assignmentRole).sort((a, b) => a.startsAt.localeCompare(b.startsAt)), nextOffset: null })
+      : json({ items: stored.filter(a => a.role === assignmentRole).sort((a, b) => at(a.startsAt) - at(b.startsAt)), nextOffset: null })
   }
 
   const add = (assignmentRole: Assignment['role']) => async (request: Request) => {
@@ -71,15 +74,16 @@ function mockRosterApi({ role = 'Staff', group = {}, assignments = [lena, max, p
 
     if (currentGroup.endsAt !== null) return problem(409, CONFLICT)
 
-    if (body.startsAt < currentGroup.startsAt) return problem(400, INVALID_INPUT)
+    if (at(body.startsAt) < at(currentGroup.startsAt)) return problem(400, INVALID_INPUT)
 
     if (role !== 'Staff' && role !== 'Admin' && !(addable ?? []).includes(body.personId)) return problem(404, NOT_FOUND)
 
-    if (stored.some(a => a.personId === body.personId && (a.endsAt === null || a.endsAt > body.startsAt))) return problem(409, CONFLICT)
+    if (stored.some(a => a.personId === body.personId && (a.endsAt === null || at(a.endsAt) > at(body.startsAt)))) return problem(409, CONFLICT)
 
     ids += 1
     const created: Assignment = { id: `a${ids}`, personId: body.personId, personName: zoe.name, role: assignmentRole, startsAt: body.startsAt, endsAt: null }
     stored = [...stored, created]
+    routesFor(created)
 
     return json(created, 201)
   }
@@ -87,11 +91,13 @@ function mockRosterApi({ role = 'Staff', group = {}, assignments = [lena, max, p
   const end = (a: Assignment) => async (request: Request) => {
     const body: { endsAt: string } = await request.json()
     sent.push({ path: new URL(request.url).pathname, body })
+    // Ended under its role's path only, as the API finds it by id and role.
     const current = stored.find(s => s.id === a.id && s.role === a.role)
 
     if (!current) return problem(404, NOT_FOUND)
 
-    if ((currentGroup.endsAt !== null && body.endsAt > currentGroup.endsAt) || current.endsAt !== null || body.endsAt < current.startsAt) return problem(400, INVALID_INPUT)
+    if ((currentGroup.endsAt !== null && at(body.endsAt) > at(currentGroup.endsAt)) || current.endsAt !== null || at(body.endsAt) < at(current.startsAt))
+      return problem(400, INVALID_INPUT)
 
     const ended = { ...current, endsAt: body.endsAt }
     stored = stored.map(s => (s.id === a.id ? ended : s))
@@ -108,10 +114,10 @@ function mockRosterApi({ role = 'Staff', group = {}, assignments = [lena, max, p
 
     if (currentGroup.endsAt !== null) return problem(409, CONFLICT)
 
-    if (body.role === current.role || current.endsAt !== null || body.startsAt < current.startsAt) return problem(400, INVALID_INPUT)
+    if (body.role === current.role || current.endsAt !== null || at(body.startsAt) < at(current.startsAt)) return problem(400, INVALID_INPUT)
 
     // From the day they started, the role simply changes; later, the old stint ends and a new one begins.
-    if (body.startsAt === current.startsAt) {
+    if (at(body.startsAt) === at(current.startsAt)) {
       const changed = { ...current, role: body.role }
       stored = stored.map(s => (s.id === a.id ? changed : s))
 
@@ -121,11 +127,12 @@ function mockRosterApi({ role = 'Staff', group = {}, assignments = [lena, max, p
     ids += 1
     const next: Assignment = { ...current, id: `a${ids}`, role: body.role, startsAt: body.startsAt, endsAt: null }
     stored = [...stored.map(s => (s.id === a.id ? { ...s, endsAt: body.startsAt } : s)), next]
+    routesFor(next)
 
     return json(next)
   }
 
-  mockApi({
+  const routes: Parameters<typeof mockApi>[0] = {
     'GET /api/auth/user': () => json(signedInUser(role)),
     'GET /api/church/settings': () => json(settings),
     'GET /api/church/groups/g1': () => json(currentGroup),
@@ -135,13 +142,24 @@ function mockRosterApi({ role = 'Staff', group = {}, assignments = [lena, max, p
     'GET /api/church/people/lookup': () => json([zoe]),
     'POST /api/church/groups/g1/members': add('Member'),
     'POST /api/church/groups/g1/leaders': add('Leader'),
-    ...Object.fromEntries(
-      assignments.flatMap(a => [
-        [`POST /api/church/groups/g1/${a.role === 'Leader' ? 'leaders' : 'members'}/${a.id}/end`, end(a)],
-        [`POST /api/church/groups/g1/assignments/${a.id}/role`, changeRole(a)],
-      ]),
-    ),
-  })
+  }
+
+  // Each stint can be ended under its role's path, or have its role changed; one changed in place answers under both.
+  function routesFor(a: Assignment) {
+    for (const path of ['leaders', 'members']) routes[`POST /api/church/groups/g1/${path}/${a.id}/end`] = end({ ...a, role: path === 'leaders' ? 'Leader' : 'Member' })
+
+    routes[`POST /api/church/groups/g1/assignments/${a.id}/role`] = changeRole(a)
+  }
+
+  assignments.forEach(routesFor)
+  mockApi(routes)
+
+  /** The group is deleted, or out of the caller's reach, from now on. */
+  const removeGroup = () => {
+    routes['GET /api/church/groups/g1'] = () => problem(404, NOT_FOUND)
+
+    for (const key of Object.keys(routes)) if (key.startsWith('POST ')) routes[key] = () => problem(404, NOT_FOUND)
+  }
 
   /** Another Staff member ends the group meanwhile. */
   const endGroupElsewhere = (endsAt: string) => {
@@ -152,12 +170,17 @@ function mockRosterApi({ role = 'Staff', group = {}, assignments = [lena, max, p
     readsFail = false
   }
 
+  /** Someone else changes a stint's role from its first day meanwhile, so it no longer exists under its old role. */
+  const changeRoleElsewhere = (id: string, newRole: Assignment['role']) => {
+    stored = stored.map(s => (s.id === id ? { ...s, role: newRole } : s))
+  }
+
   /** Someone else records the end of a stint meanwhile. */
   const endStintElsewhere = (id: string, endsAt: string) => {
     stored = stored.map(s => (s.id === id ? { ...s, endsAt } : s))
   }
 
-  return { sent, endGroupElsewhere, fixReads, endStintElsewhere, releaseRefresh: () => release() }
+  return { sent, endGroupElsewhere, fixReads, endStintElsewhere, changeRoleElsewhere, removeGroup, releaseRefresh: () => release() }
 }
 
 function renderGroupPage() {
@@ -179,7 +202,8 @@ async function pickZoe(user: User) {
 
 /** Opens a row's action, sets the dialog's date, and saves. */
 async function saveWithDate(user: User, button: string, label: RegExp, date?: string) {
-  await user.click(await screen.findByRole('button', { name: button }))
+  if (button) await user.click(await screen.findByRole('button', { name: button }))
+
   const dialog = await screen.findByRole('dialog')
 
   if (date !== undefined) {
@@ -335,10 +359,54 @@ describe('GroupRoster', () => {
     endGroupElsewhere('2099-06-01T05:00:00Z')
     await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Add' }))
 
-    expect(await screen.findByText("Zoe Visitor can't be added: they're already in this village then, or it has ended.")).toBeInTheDocument()
+    expect(await screen.findByText("Zoe Visitor can't be added: this village has ended.")).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
     // The page now shows the end, so adding is no longer offered.
     await waitFor(() => expect(screen.queryByRole('combobox', { name: 'Add someone to this village' })).not.toBeInTheDocument())
+    expect(screen.getByText(/^Last day: /)).toBeInTheDocument()
+  })
+
+  it('AddPerson_SomeoneWhoLeftAddedBackTheDayAfter_AddsThem', async () => {
+    const { sent } = mockRosterApi({ assignments: [lena, { ...pat, personId: zoe.id, personName: zoe.name }] })
+    const { user } = renderGroupPage()
+
+    await pickZoe(user)
+    // Their last day was May 31, so June 1 is free.
+    await saveWithDate(user, '', /Joined/, '2025-06-01')
+
+    expect(await within(await list('Members')).findByText('Zoe Visitor')).toBeInTheDocument()
+    expect(sent).toHaveLength(1)
+  })
+
+  it('AddPerson_SomeoneInItNowWithEarlierTimeToo_SaysTheyreAlreadyIn', async () => {
+    mockRosterApi({
+      assignments: [
+        { ...pat, id: 'a6', personId: zoe.id, personName: zoe.name, role: 'Leader', endsAt: '2025-03-01T06:00:00Z' },
+        { ...max, id: 'a7', personId: zoe.id, personName: zoe.name, startsAt: '2025-03-01T06:00:00Z' },
+      ],
+    })
+
+    const { user } = renderGroupPage()
+
+    await pickZoe(user)
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Add' }))
+
+    expect(await screen.findByText('Zoe Visitor is already in this village. To change their role, use the buttons beside their name.')).toBeInTheDocument()
+  })
+
+  it('AddPerson_StaffRefused404_SaysItChanged', async () => {
+    const { removeGroup } = mockRosterApi()
+    const { user } = renderGroupPage()
+
+    await pickZoe(user)
+    removeGroup()
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Add' }))
+
+    // Not the Leaders' message about who they can add; and since the group is gone, the page says so.
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(await screen.findByText(NOT_FOUND)).toBeInTheDocument()
+    expect(screen.queryByText(/Staff can add anyone/)).not.toBeInTheDocument()
   })
 
   it('AddPerson_DoubleClicked_AddsOnce', async () => {
@@ -365,6 +433,7 @@ describe('GroupRoster', () => {
 
     expect(await within(await list('Past')).findByText(name)).toBeInTheDocument()
     expect(sent).toEqual([{ path, body: { endsAt: startOfChurchDay(nextDate('2025-03-01'), TIME_ZONE) } }])
+    expect(screen.getByText(`${name}'s last day recorded.`)).toBeInTheDocument()
     // Their row has moved to Past, so focus goes to the section.
     await waitFor(() => expect(screen.getByRole('heading', { name: 'People' })).toHaveFocus())
   })
@@ -396,6 +465,19 @@ describe('GroupRoster', () => {
     expect(await within(await list('Past')).findByText('Max Member')).toBeInTheDocument()
   })
 
+  it('EndStint_RoleChangedElsewhereMeanwhile_SaysItChangedAndShowsTheList', async () => {
+    const { changeRoleElsewhere } = mockRosterApi()
+    const { user } = renderGroupPage()
+
+    await user.click(await screen.findByRole('button', { name: 'Left: Max Member' }))
+    changeRoleElsewhere('a2', 'Leader')
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Save' }))
+
+    expect(await screen.findByText('This has changed since it was shown.')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(await within(await list('Leaders')).findByText('Max Member')).toBeInTheDocument()
+  })
+
   it('EndStint_RefusedThenReopened_ShowsNoOldReason', async () => {
     const { endStintElsewhere } = mockRosterApi({ group: { endsAt: '2099-06-01T05:00:00Z' } })
     const { user } = renderGroupPage()
@@ -423,6 +505,27 @@ describe('GroupRoster', () => {
     // Their time as a member is kept as history.
     expect(within(await list('Past')).getByText('Max Member')).toBeInTheDocument()
     expect(screen.getByText('Max Member is now a leader.')).toBeInTheDocument()
+  })
+
+  it('ChangeRole_FromTheDayTheyStarted_ChangesTheRoleWithNoPastStint', async () => {
+    mockRosterApi({ assignments: [lena, max] })
+    const { user } = renderGroupPage()
+
+    await saveWithDate(user, 'Make leader: Max Member', /From/, '2025-02-01')
+
+    expect(await within(await list('Leaders')).findByText('Max Member')).toBeInTheDocument()
+    expect(screen.queryByRole('list', { name: 'Past' })).not.toBeInTheDocument()
+  })
+
+  it('ChangeRole_GroupEndedMeanwhile_SaysRolesCantChange', async () => {
+    const { endGroupElsewhere } = mockRosterApi()
+    const { user } = renderGroupPage()
+
+    await user.click(await screen.findByRole('button', { name: 'Make leader: Max Member' }))
+    endGroupElsewhere('2099-06-01T05:00:00Z')
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Save' }))
+
+    expect(await screen.findByText("This village has ended, so roles can't change.")).toBeInTheDocument()
   })
 
   it('ChangeRole_LeaderMadeAMember_MovesThemToMembers', async () => {
