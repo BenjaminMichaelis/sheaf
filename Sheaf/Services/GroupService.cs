@@ -22,13 +22,12 @@ public interface IGroupService
 
 public sealed class GroupService(ApplicationDbContext db, TrackerScope scope) : IGroupService
 {
-    private async Task<GroupResponse> ResponseAsync(Group g, CancellationToken ct)
-    {
-        var typeName = g.GroupTypeId is { } typeId
-            ? await db.GroupTypes.Where(t => t.Id == typeId).Select(t => t.Name).SingleAsync(ct)
-            : null;
-        return new(g.Id, g.Name, g.StartsAt, g.EndsAt, g.GroupTypeId, typeName, g.Version);
-    }
+    private static GroupResponse Response(Group g, string? typeName) => new(g.Id, g.Name, g.StartsAt, g.EndsAt, g.GroupTypeId, typeName, g.Version);
+
+    // Types are never deleted and a group's type is in its own church, so a group's type is always found.
+    private async Task<GroupResponse> ResponseAsync(Group g, CancellationToken ct) => Response(g, g.GroupTypeId is { } typeId
+        ? await db.GroupTypes.Where(t => t.Id == typeId).Select(t => t.Name).SingleAsync(ct)
+        : null);
 
     public async Task<PagedResponse<GroupTypeResponse>> GetTypesAsync(PageRequest page, CancellationToken ct)
     {
@@ -91,31 +90,35 @@ public sealed class GroupService(ApplicationDbContext db, TrackerScope scope) : 
 
     public async Task<GroupResponse> GetGroupAsync(Guid id, CancellationToken ct) => await ResponseAsync((await scope.GroupAsync(id, GroupPermission.View, ct)).Group, ct);
 
-    private async Task SetGroupAsync(Group group, GroupRequest request, CancellationToken ct)
+    /// <summary>Applies the request to the group and returns the name of the type it now has, if any.</summary>
+    private async Task<string?> SetGroupAsync(Group group, GroupRequest request, CancellationToken ct)
     {
         group.Name = RequiredName(request.Name);
         if (request.StartsAt == default)
             throw Invalid();
         // A type from another church is filtered out by tenancy, so it reads as not found rather than revealing it exists.
+        string? typeName = null;
         if (request.GroupTypeId is { } typeId)
         {
-            var retired = await db.GroupTypes.Where(t => t.Id == typeId).Select(t => (bool?)t.IsRetired).SingleOrDefaultAsync(ct)
+            var type = await db.GroupTypes.Where(t => t.Id == typeId).Select(t => new { t.Name, t.IsRetired }).SingleOrDefaultAsync(ct)
                 ?? throw Missing();
             // A group keeps a type retired after it was given; only giving a retired type to a group is refused.
-            if (retired && group.GroupTypeId != typeId)
+            if (type.IsRetired && group.GroupTypeId != typeId)
                 throw Invalid();
+            typeName = type.Name;
         }
         group.StartsAt = request.StartsAt;
         group.GroupTypeId = request.GroupTypeId;
+        return typeName;
     }
 
     public async Task<GroupResponse> CreateGroupAsync(GroupRequest request, CancellationToken ct)
     {
         var group = new Group { Name = RequiredName(request.Name) };
-        await SetGroupAsync(group, request, ct);
+        var typeName = await SetGroupAsync(group, request, ct);
         db.Groups.Add(group);
         await scope.SaveAsync(ct);
-        return await ResponseAsync(group, ct);
+        return Response(group, typeName);
     }
 
     public async Task<GroupResponse> UpdateGroupAsync(Guid id, Guid expectedVersion, GroupRequest request, CancellationToken ct)
@@ -126,10 +129,10 @@ public sealed class GroupService(ApplicationDbContext db, TrackerScope scope) : 
             throw Conflict();
         if (await db.GroupAssignments.AnyAsync(a => a.GroupId == id && a.StartsAt < request.StartsAt, ct))
             throw Invalid();
-        await SetGroupAsync(group, request, ct);
+        var typeName = await SetGroupAsync(group, request, ct);
         group.Version = Guid.NewGuid();
         await scope.SaveAsync(ct, TrackerFailure.PreconditionFailed);
-        return await ResponseAsync(group, ct);
+        return Response(group, typeName);
     }
 
     public async Task<GroupResponse> EndGroupAsync(Guid id, Guid expectedVersion, EndRequest request, CancellationToken ct)

@@ -52,7 +52,7 @@ const ENDED = 'The resource changed or the group has ended.'
 function mockGroupApi({ role = 'Staff', group = {}, refuse, joinedAt, typesFail = false }: ApiOptions = {}) {
   // As the API does, a group answers with its type's name.
   const typeName = (id: string | null | undefined) => [youngAdults, freshmen, seniors].find(type => type.id === id)?.name ?? null
-  let stored: Group = { ...village, ...group, groupTypeName: typeName(group.groupTypeId) }
+  let stored: Group = { ...village, ...group, groupTypeName: group.groupTypeName ?? typeName(group.groupTypeId) }
   let versions = 1
   const created: GroupRequest[] = []
   const edits: Sent[] = []
@@ -280,6 +280,20 @@ describe('Group management', () => {
 
     expect(screen.getByRole('option', { name: 'Freshmen (retired)' })).toBeInTheDocument()
     expect(screen.queryByRole('option', { name: /Seniors/ })).not.toBeInTheDocument()
+  })
+
+  it('EditGroup_TypeNotAmongLoadedTypes_ShowsItsTypeByName', async () => {
+    // A type past the first page of types: the group still names it.
+    mockGroupApi({ group: { groupTypeId: 't9', groupTypeName: 'Zebra' } })
+    const { user } = renderGroupPage()
+
+    expect(await screen.findByText('Village · Zebra')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Edit' }))
+    await user.click(await screen.findByRole('combobox', { name: 'Type' }))
+
+    // Offered with the loaded types, and chosen.
+    expect(await screen.findByRole('option', { name: 'Young adults' })).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: 'Zebra' })).toHaveAttribute('aria-selected', 'true')
   })
 
   it('EditGroup_ChangedElsewhere_SaysSoAndSavesAfterReload', async () => {
@@ -532,12 +546,15 @@ describe('Group management', () => {
     expect(screen.queryByText(ENDED)).not.toBeInTheDocument()
   })
 
-  it('EditGroup_TypesFailToLoad_SaysSoAndKeepsTheGroupsType', async () => {
+  it('EditGroup_TypesFailToLoad_SaysSoAndShowsAndKeepsTheGroupsType', async () => {
     const { edits } = mockGroupApi({ group: { groupTypeId: 't1' }, typesFail: true })
     const { user } = renderGroupPage()
 
-    await user.click(await screen.findByRole('button', { name: 'Edit' }))
+    // The page names the type from the group itself, so it doesn't need the types.
+    expect(await screen.findByText('Village · Young adults')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Edit' }))
     expect(await screen.findByText("Types couldn't be loaded: Unavailable.")).toBeInTheDocument()
+    expect(screen.getByRole('combobox', { name: 'Type' })).toHaveTextContent('Young adults')
     await user.clear(screen.getByLabelText(/Name/))
     await user.type(screen.getByLabelText(/Name/), 'Wednesday village')
     await user.click(screen.getByRole('button', { name: 'Save' }))

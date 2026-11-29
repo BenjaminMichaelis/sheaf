@@ -85,7 +85,10 @@ function GroupForm({ churchId, timeZoneId, groupWord, group, saving, error, noti
   const [typeId, setTypeId] = useState(group?.groupTypeId ?? '')
   const trimmed = name.trim()
   const word = groupWord.toLowerCase()
-  const offered = types.filter(type => !type.isRetired || type.id === group?.groupTypeId)
+  const active = types.filter(type => !type.isRetired || type.id === group?.groupTypeId)
+  // The group's own type is offered from its name even when the types haven't loaded or it isn't on the first page.
+  const own = group?.groupTypeId && group.groupTypeName !== null && !types.some(type => type.id === group.groupTypeId) ? [{ id: group.groupTypeId, name: group.groupTypeName, isRetired: false }] : []
+  const offered = [...own, ...active]
 
   return (
     <form
@@ -124,7 +127,6 @@ function GroupForm({ churchId, timeZoneId, groupWord, group, saving, error, noti
             helperText={group ? `It can't start after anyone joined.` : undefined}
             slotProps={{ inputLabel: { shrink: true } }}
           />
-          {/* Until the types load, the chosen one is kept but not shown, since there is no option for it yet. */}
           <TextField select label="Type" value={offered.some(type => type.id === typeId) ? typeId : ''}
             onChange={event => setTypeId(event.target.value)}
             disabled={saving}
