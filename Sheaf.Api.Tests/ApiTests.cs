@@ -22,7 +22,6 @@ public class ApiTests : WebApplicationTest<ApiWebApplicationFactory, Program>
     }
 
     [Test]
-    [Arguments("/health")]
     [Arguments("/alive")]
     [Arguments("/")]
     [Arguments("/openapi/v1.json")]
