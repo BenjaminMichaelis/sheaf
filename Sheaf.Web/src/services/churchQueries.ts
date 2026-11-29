@@ -130,6 +130,46 @@ export function groupQuery(churchId: string, groupId: string) {
   })
 }
 
+type GroupRequest = components['schemas']['GroupRequest']
+
+/** Creates a group (Staff). */
+export async function createGroup(churchId: string, request: GroupRequest) {
+  const { data } = await apiClient.POST('/api/church/groups', { headers: churchHeaders(churchId), body: request })
+
+  if (!data) throw new Error('Group response is empty.')
+
+  return data
+}
+
+/**
+ * Renames a group, changes its type or start (Staff). `version` is the group as the user last saw it: if it changed
+ * since (including people joining or leaving), the API refuses with 412.
+ */
+export async function updateGroup(churchId: string, groupId: string, version: string, request: GroupRequest) {
+  const { data } = await apiClient.PUT('/api/church/groups/{id}', {
+    params: { path: { id: groupId }, header: { 'If-Match': `"${version}"` } },
+    headers: churchHeaders(churchId),
+    body: request,
+  })
+
+  if (!data) throw new Error('Group response is empty.')
+
+  return data
+}
+
+/** Ends a group at `endsAt` (Staff); its history is kept. `version` is checked as for updateGroup. */
+export async function endGroup(churchId: string, groupId: string, version: string, endsAt: string) {
+  const { data } = await apiClient.POST('/api/church/groups/{id}/end', {
+    params: { path: { id: groupId }, header: { 'If-Match': `"${version}"` } },
+    headers: churchHeaders(churchId),
+    body: { endsAt },
+  })
+
+  if (!data) throw new Error('Group response is empty.')
+
+  return data
+}
+
 /** The active people on the group's roster on `occurredOn` (YYYY-MM-DD in the church's zone), by name. */
 export function rosterQuery(churchId: string, groupId: string, occurredOn: string) {
   return queryOptions({

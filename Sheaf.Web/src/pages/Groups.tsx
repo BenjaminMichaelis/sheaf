@@ -1,5 +1,7 @@
-import type { ReactNode } from 'react'
-import { useInfiniteQuery } from '@tanstack/react-query'
+import { useRef, useState, type ReactNode } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { useSnackbar } from 'notistack'
 import Alert from '@mui/material/Alert'
 import Button from '@mui/material/Button'
 import Chip from '@mui/material/Chip'
@@ -11,11 +13,12 @@ import Paper from '@mui/material/Paper'
 import Typography from '@mui/material/Typography'
 import Container from '@mui/material/Container'
 import { RetryButton } from '@/components/Feedback'
+import { GroupFormDialog } from '@/components/GroupDialogs'
 import PagedListFooter from '@/components/PagedList'
 import { pagedState } from '@/utils/paging'
 import type { components } from '@/api/schema'
 import { useChurch } from '@/contexts/ChurchContext'
-import { groupsQuery } from '@/services/churchQueries'
+import { createGroup, groupsQuery } from '@/services/churchQueries'
 import { formatChurchDate } from '@/utils/dates'
 import { offersAttendance, phaseOf, type Phase } from '@/utils/groups'
 
@@ -47,6 +50,8 @@ function ChurchGroups({ churchId }: { churchId: string }) {
       <Typography variant="h4" component="h1" gutterBottom>
         {labels.many}
       </Typography>
+
+      {can('manageGroups') && timeZoneId !== null && <NewGroup churchId={churchId} timeZoneId={timeZoneId} />}
 
       {settingsError && (
         <Alert severity="warning" action={<RetryButton onClick={reloadSettings} />} sx={{ mb: 2 }}>
@@ -85,6 +90,55 @@ function ChurchGroups({ churchId }: { churchId: string }) {
   )
 }
 
+
+/** Creating a group (#188 UI-GRP-01), for Staff; the new group's page opens once it is saved. */
+function NewGroup({ churchId, timeZoneId }: { churchId: string; timeZoneId: string }) {
+  const { labels } = useChurch()
+  const navigate = useNavigate()
+  const queryClient = useQueryClient()
+  const { enqueueSnackbar } = useSnackbar()
+  const [open, setOpen] = useState(false)
+  // Set on the click itself, so a quick double click can't create the group twice before the save reports it is pending.
+  const creating = useRef(false)
+
+  const create = useMutation({
+    mutationFn: (request: components['schemas']['GroupRequest']) => createGroup(churchId, request),
+    onSuccess: created => {
+      void queryClient.invalidateQueries({ queryKey: groupsQuery(churchId).queryKey })
+      enqueueSnackbar(`${created.name} created.`, { variant: 'success' })
+      navigate(`/groups/${created.id}`)
+    },
+    onSettled: () => {
+      creating.current = false
+    },
+  })
+
+  return (
+    <>
+      <Button variant="contained" onClick={() => setOpen(true)} sx={{ mb: 2 }}>
+        New {labels.one.toLowerCase()}
+      </Button>
+      <GroupFormDialog
+        open={open}
+        churchId={churchId}
+        timeZoneId={timeZoneId}
+        groupWord={labels.one}
+        saving={create.isPending}
+        error={create.error?.message ?? null}
+        onSave={request => {
+          if (creating.current) return
+
+          creating.current = true
+          create.mutate(request)
+        }}
+        onClose={() => {
+          create.reset()
+          setOpen(false)
+        }}
+      />
+    </>
+  )
+}
 
 function GroupSection({ id, title, children }: { id: string; title: string; children: ReactNode }) {
   return (
