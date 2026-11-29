@@ -16,7 +16,7 @@ type User = ReturnType<typeof renderApp>['user']
 
 const TIME_ZONE = 'America/Chicago'
 const settings = { name: 'Church 1', timeZoneId: TIME_ZONE, groupLabel: 'Village', groupLabelPlural: 'Villages' }
-const village: Group = { id: 'g1', name: 'Tuesday village', startsAt: '2025-01-01T06:00:00Z', endsAt: null, groupTypeId: null, version: 'v1' }
+const village: Group = { id: 'g1', name: 'Tuesday village', startsAt: '2025-01-01T06:00:00Z', endsAt: null, groupTypeId: null, groupTypeName: null, version: 'v1' }
 const zoe = { id: 'p-zoe', name: 'Zoe Visitor', householdLabel: null, groups: null, inHousehold: false }
 
 const lena: Assignment = { id: 'a1', personId: 'p-lena', personName: 'Lena Leader', role: 'Leader', startsAt: '2025-01-01T06:00:00Z', endsAt: null }

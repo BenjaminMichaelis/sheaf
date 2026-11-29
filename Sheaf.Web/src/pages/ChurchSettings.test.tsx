@@ -1,7 +1,7 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import type { components } from '@/api/schema'
-import { churchSettingsQuery } from '@/services/churchQueries'
+import { churchSettingsQuery, groupQuery, groupsQuery, meetingsQuery } from '@/services/churchQueries'
 import { FIRST_CHURCH, json, mockApi, renderApp, signedInUser, type ChurchRole } from '@/test/renderApp'
 import ChurchSettings from './ChurchSettings'
 
@@ -367,6 +367,41 @@ describe('ChurchSettings', () => {
     expect(changes).toEqual([{ id: 't2', body: { name: 'Class of 2026' } }])
     await waitFor(() => expect(screen.getByRole('button', { name: 'Rename Class of 2026' })).toHaveFocus())
     expect(within(rowOf('Class of 2026')).getByText('Retired')).toBeInTheDocument()
+  })
+
+  it('GroupTypes_Rename_MarksGroupsShownEarlierForRefresh', async () => {
+    mockSettingsApi({ types: [seniors] })
+    const { user, queryClient } = renderSettings()
+    // Groups carry their type's name, as if the groups list and a group's page were opened before coming here.
+    const listKey = groupsQuery(FIRST_CHURCH).queryKey
+    const groupKey = groupQuery(FIRST_CHURCH, 'g1').queryKey
+    queryClient.setQueryData(listKey, { pages: [], pageParams: [] })
+    queryClient.setQueryData(groupKey, { id: 'g1', name: 'Tuesday village', startsAt: '2025-01-01T12:00:00Z', endsAt: null, groupTypeId: 't2', groupTypeName: 'Seniors', version: 'v1' })
+    // A group's meetings don't hold the type's name.
+    const meetingsKey = meetingsQuery(FIRST_CHURCH, 'g1').queryKey
+    queryClient.setQueryData(meetingsKey, { pages: [], pageParams: [] })
+
+    await user.click(await screen.findByRole('button', { name: 'Rename Seniors' }))
+    await user.clear(screen.getByLabelText('New name for Seniors'))
+    await user.type(screen.getByLabelText('New name for Seniors'), 'Class of 2026{Enter}')
+
+    // Seen again, they're fetched afresh and show the new name.
+    await waitFor(() => expect(queryClient.getQueryState(listKey)?.isInvalidated).toBe(true))
+    expect(queryClient.getQueryState(groupKey)?.isInvalidated).toBe(true)
+    expect(queryClient.getQueryState(meetingsKey)?.isInvalidated).toBe(false)
+  })
+
+  it('GroupTypes_Retire_LeavesGroupsShownEarlierAsTheyAre', async () => {
+    mockSettingsApi({ types: [freshmen] })
+    const { user, queryClient } = renderSettings()
+    const groupKey = groupQuery(FIRST_CHURCH, 'g1').queryKey
+    queryClient.setQueryData(groupKey, { id: 'g1', name: 'Tuesday village', startsAt: '2025-01-01T12:00:00Z', endsAt: null, groupTypeId: 't1', groupTypeName: 'Freshmen', version: 'v1' })
+
+    await user.click(await screen.findByRole('button', { name: 'Retire Freshmen' }))
+
+    // Retiring keeps the name, so groups showing it needn't be fetched again.
+    expect(await screen.findByText('Freshmen retired.')).toBeInTheDocument()
+    expect(queryClient.getQueryState(groupKey)?.isInvalidated).toBe(false)
   })
 
   it('GroupTypes_RenameRefused_KeepsTheRowOpenWithTheReason', async () => {

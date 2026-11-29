@@ -24,6 +24,7 @@ function group(id: string, name: string, startsInDays: number, endsInDays: numbe
     startsAt: new Date(now + startsInDays * day).toISOString(),
     endsAt: endsInDays === null ? null : new Date(now + endsInDays * day).toISOString(),
     groupTypeId: null,
+    groupTypeName: null,
     leaders: [],
     version: `v-${id}`,
   }
@@ -322,10 +323,10 @@ describe('Groups list details', () => {
       'GET /api/church/settings': () => json(villageSettings),
       'GET /api/church/groups': () =>
         json({
-          items: [{ ...group('g1', 'Tuesday village', -30), groupTypeId: 't1', leaders: leaders.map((name, i) => ({ id: `p${i}`, name })) }],
+          items: [{ ...group('g1', 'Tuesday village', -30), groupTypeId: 't1', groupTypeName: 'Young adults', leaders: leaders.map((name, i) => ({ id: `p${i}`, name })) }],
           nextOffset: null,
         }),
-      'GET /api/church/group-types': () => json({ items: [{ id: 't1', name: 'Young adults', isRetired: false }], nextOffset: null }),
+      // The type's name comes with the group, so the list needn't read the church's types.
     })
 
     renderApp(<Groups />, '/groups')

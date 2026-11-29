@@ -223,6 +223,14 @@ function GroupTypesSection({ churchId }: { churchId: string }) {
       queryClient.setQueryData(groupTypesQuery(churchId).queryKey, data =>
         data && { ...data, pages: data.pages.map(page => ({ ...page, items: page.items.map(item => (item.id === updated.id ? updated : item)) })) },
       )
+
+      // Groups carry their type's name, so after a rename the groups list and each group show it the next time they're
+      // seen. Those are the keys ['church', id, 'groups', 'list' or groupId]; a group's people and meetings under them
+      // don't hold the name.
+      if (isRetired === undefined) {
+        void queryClient.invalidateQueries({ queryKey: ['church', churchId, 'groups'], predicate: query => query.queryKey.length === 4 })
+      }
+
       await refresh()
 
       if (isRetired === undefined) {

@@ -13,7 +13,7 @@ type SessionResponse = components['schemas']['SessionResponse']
 type AttendeesRequest = components['schemas']['AttendeesRequest']
 
 const settings = { name: 'Church 1', timeZoneId: 'America/Chicago', groupLabel: 'Village', groupLabelPlural: 'Villages' }
-const village = { id: 'g1', name: 'Tuesday village', startsAt: '2025-01-01T12:00:00Z', endsAt: null, groupTypeId: null, version: 'v1' }
+const village = { id: 'g1', name: 'Tuesday village', startsAt: '2025-01-01T12:00:00Z', endsAt: null, groupTypeId: null, groupTypeName: null, version: 'v1' }
 const lena = { id: 'p-lena', name: 'Lena Leader' }
 const max = { id: 'p-max', name: 'Max Member' }
 const zoe = { id: 'p-zoe', name: 'Zoe Visitor' }

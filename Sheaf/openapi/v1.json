@@ -4490,6 +4490,7 @@
           "startsAt",
           "endsAt",
           "groupTypeId",
+          "groupTypeName",
           "leaders",
           "version"
         ],
@@ -4519,6 +4520,12 @@
               "string"
             ],
             "format": "uuid"
+          },
+          "groupTypeName": {
+            "type": [
+              "null",
+              "string"
+            ]
           },
           "leaders": {
             "type": "array",
@@ -4562,6 +4569,7 @@
           "startsAt",
           "endsAt",
           "groupTypeId",
+          "groupTypeName",
           "version"
         ],
         "type": "object",
@@ -4590,6 +4598,12 @@
               "string"
             ],
             "format": "uuid"
+          },
+          "groupTypeName": {
+            "type": [
+              "null",
+              "string"
+            ]
           },
           "version": {
             "type": "string",

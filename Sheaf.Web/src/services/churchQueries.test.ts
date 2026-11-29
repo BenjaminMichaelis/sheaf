@@ -22,7 +22,7 @@ function mockChurchApi() {
 
     if (path.endsWith('/groups')) return json({ items: [], nextOffset: null })
 
-    if (path.endsWith('/groups/g1')) return json({ id: 'g1', name: 'Group', startsAt: '2025-01-01T00:00:00Z', endsAt: null, groupTypeId: null, version: 'v' })
+    if (path.endsWith('/groups/g1')) return json({ id: 'g1', name: 'Group', startsAt: '2025-01-01T00:00:00Z', endsAt: null, groupTypeId: null, groupTypeName: null, version: 'v' })
 
     return json([])
   })

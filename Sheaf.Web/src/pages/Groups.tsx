@@ -18,7 +18,7 @@ import PagedListFooter from '@/components/PagedList'
 import { pagedState } from '@/utils/paging'
 import type { components } from '@/api/schema'
 import { useChurch } from '@/contexts/ChurchContext'
-import { createGroup, groupsQuery, groupTypesQuery } from '@/services/churchQueries'
+import { createGroup, groupsQuery } from '@/services/churchQueries'
 import { formatChurchDate } from '@/utils/dates'
 import { offersAttendance, phaseOf, type Phase } from '@/utils/groups'
 
@@ -175,11 +175,6 @@ function ledBy(group: Group) {
 }
 
 function GroupList({ groups, phase, canRecord = false, timeZoneId, label, labelledBy }: GroupListProps) {
-  const { church } = useChurch()
-  // Each group's type by name (UI-GRP-05); any member may read the church's types.
-  const types = pagedState(useInfiniteQuery({ ...groupTypesQuery(church?.churchId ?? ''), enabled: church !== null })).items
-  const typeOf = (group: Group) => types.find(type => type.id === group.groupTypeId)?.name
-
   const dates = (group: Group) => {
     if (timeZoneId === null) return undefined
     const date = (instant: string) => formatChurchDate(instant, timeZoneId)
@@ -202,7 +197,8 @@ function GroupList({ groups, phase, canRecord = false, timeZoneId, label, labell
                   {group.name}
                 </Link>
               }
-              secondary={[dates(group), typeOf(group), ledBy(group)].filter(Boolean).join(' · ') || undefined}
+              // Each group's type by name (UI-GRP-05).
+              secondary={[dates(group), group.groupTypeName, ledBy(group)].filter(Boolean).join(' · ') || undefined}
             />
             {phase === 'ended' && <Chip label="Ended" size="small" />}
             {canRecord && (

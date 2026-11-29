@@ -452,7 +452,9 @@ public class TrackerTests : ChurchApiTestBase
         using var groupResult = await TrackerRequestAsync(client, cookie, membership.ChurchId, HttpMethod.Post, "/groups", new GroupRequest("Group", start, type.Id));
         var group = await TrackerReadAsync<GroupResponse>(groupResult, HttpStatusCode.Created);
         using var updated = await TrackerRequestAsync(client, cookie, membership.ChurchId, HttpMethod.Put, $"/groups/{group.Id}", new GroupRequest("Renamed", start), group.Version);
-        await Assert.That((await TrackerReadAsync<GroupResponse>(updated)).GroupTypeId).IsNull();
+        var untyped = await TrackerReadAsync<GroupResponse>(updated);
+        await Assert.That(untyped.GroupTypeId).IsNull();
+        await Assert.That(untyped.GroupTypeName).IsNull();
     }
 
     [Test]
@@ -473,11 +475,77 @@ public class TrackerTests : ChurchApiTestBase
 
         await Assert.That(newGroup.StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
         await Assert.That(giveType.StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
-        await Assert.That((await TrackerReadAsync<GroupResponse>(keepType)).GroupTypeId).IsEqualTo(type.Id);
+        var keptResponse = await TrackerReadAsync<GroupResponse>(keepType);
+        await Assert.That(keptResponse.GroupTypeId).IsEqualTo(type.Id);
+        await Assert.That(keptResponse.GroupTypeName).IsEqualTo("Freshmen");
         using var groups = await staff.SendAsync(HttpMethod.Get, "/groups");
         var stored = await TrackerReadAsync<PagedResponse<GroupListItemResponse>>(groups);
         await Assert.That(stored.Items.Select(g => g.Name)).IsEquivalentTo(["Kept renamed", "Untyped"]);
         await Assert.That(stored.Items.Single(g => g.Id == untyped.Id).GroupTypeId).IsNull();
+        await Assert.That(stored.Items.Single(g => g.Id == untyped.Id).GroupTypeName).IsNull();
+        // A retired type still names the groups that keep it.
+        await Assert.That(stored.Items.Single(g => g.Id == kept.Id).GroupTypeName).IsEqualTo("Freshmen");
+    }
+
+    [Test]
+    public async Task GetGroups_TypeRenamedAfterGiven_ListsAndGetsCurrentTypeNames()
+    {
+        using var staff = await SignInStaffAsync();
+        var small = await CreateGroupTypeAsync(staff, "Small group");
+        var classes = await CreateGroupTypeAsync(staff, "Class");
+        using var createdA = await staff.SendAsync(HttpMethod.Post, "/groups", new GroupRequest("A", staff.Start, small.Id));
+        var a = await TrackerReadAsync<GroupResponse>(createdA, HttpStatusCode.Created);
+        using var createdB = await staff.SendAsync(HttpMethod.Post, "/groups", new GroupRequest("B", staff.Start, small.Id));
+        using var createdC = await staff.SendAsync(HttpMethod.Post, "/groups", new GroupRequest("C", staff.Start, classes.Id));
+        await Assert.That(createdB.StatusCode).IsEqualTo(HttpStatusCode.Created);
+        await Assert.That(createdC.StatusCode).IsEqualTo(HttpStatusCode.Created);
+
+        using var rename = await staff.SendAsync(HttpMethod.Put, $"/group-types/{small.Id}", new GroupTypeRequest("Community"));
+        await Assert.That(rename.StatusCode).IsEqualTo(HttpStatusCode.OK);
+
+        using var list = await staff.SendAsync(HttpMethod.Get, "/groups");
+        var items = (await TrackerReadAsync<PagedResponse<GroupListItemResponse>>(list)).Items;
+        await Assert.That(items.Select(g => (g.Name, g.GroupTypeName))).IsEquivalentTo(new (string Name, string? GroupTypeName)[] { ("A", "Community"), ("B", "Community"), ("C", "Class") });
+        using var get = await staff.SendAsync(HttpMethod.Get, $"/groups/{a.Id}");
+        await Assert.That((await TrackerReadAsync<GroupResponse>(get)).GroupTypeName).IsEqualTo("Community");
+    }
+
+    [Test]
+    public async Task CreateGroup_WithType_AnswersWithTypeName()
+    {
+        using var staff = await SignInStaffAsync();
+        var type = await CreateGroupTypeAsync(staff, "Small group");
+
+        using var created = await staff.SendAsync(HttpMethod.Post, "/groups", new GroupRequest("A", staff.Start, type.Id));
+
+        await Assert.That((await TrackerReadAsync<GroupResponse>(created, HttpStatusCode.Created)).GroupTypeName).IsEqualTo("Small group");
+    }
+
+    [Test]
+    public async Task UpdateGroup_Retyped_AnswersWithNewTypeName()
+    {
+        using var staff = await SignInStaffAsync();
+        var small = await CreateGroupTypeAsync(staff, "Small group");
+        var classes = await CreateGroupTypeAsync(staff, "Class");
+        using var created = await staff.SendAsync(HttpMethod.Post, "/groups", new GroupRequest("A", staff.Start, small.Id));
+        var group = await TrackerReadAsync<GroupResponse>(created, HttpStatusCode.Created);
+
+        using var retyped = await staff.SendAsync(HttpMethod.Put, $"/groups/{group.Id}", new GroupRequest("A", staff.Start, classes.Id), group.Version);
+
+        await Assert.That((await TrackerReadAsync<GroupResponse>(retyped)).GroupTypeName).IsEqualTo("Class");
+    }
+
+    [Test]
+    public async Task EndGroup_WithType_AnswersWithTypeName()
+    {
+        using var staff = await SignInStaffAsync();
+        var type = await CreateGroupTypeAsync(staff, "Small group");
+        using var created = await staff.SendAsync(HttpMethod.Post, "/groups", new GroupRequest("A", staff.Start, type.Id));
+        var group = await TrackerReadAsync<GroupResponse>(created, HttpStatusCode.Created);
+
+        using var ended = await staff.SendAsync(HttpMethod.Post, $"/groups/{group.Id}/end", new EndRequest(staff.Start.AddDays(1)), group.Version);
+
+        await Assert.That((await TrackerReadAsync<GroupResponse>(ended)).GroupTypeName).IsEqualTo("Small group");
     }
 
     [Test]

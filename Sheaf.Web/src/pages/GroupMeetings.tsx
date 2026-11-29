@@ -21,7 +21,7 @@ import PagedListFooter from '@/components/PagedList'
 import { pagedState } from '@/utils/paging'
 import { useChurch } from '@/contexts/ChurchContext'
 import { ApiError } from '@/services/apiClient'
-import { endGroup, groupQuery, groupsQuery, groupTypesQuery, meetingsQuery, updateGroup } from '@/services/churchQueries'
+import { endGroup, groupQuery, groupsQuery, meetingsQuery, updateGroup } from '@/services/churchQueries'
 import { formatChurchDate, formatDate } from '@/utils/dates'
 import { offersAttendance, phaseOf } from '@/utils/groups'
 
@@ -69,7 +69,9 @@ function GroupPage({ churchId, groupId }: { churchId: string; groupId: string })
         </Typography>
         {phase === 'ended' && <Chip label="Ended" size="small" />}
       </Stack>
-      <GroupType churchId={churchId} group={group.data} groupWord={labels.one} />
+      <Typography color="text.secondary" gutterBottom>
+        {[labels.one, group.data.groupTypeName].filter(Boolean).join(' · ')}
+      </Typography>
       {/* An end can be set for a later day; until then the group carries on, so its last day is shown either way. */}
       {endsAt !== null && timeZoneId !== null && (
         <Typography color="text.secondary">Last day: {formatChurchDate(new Date(Date.parse(endsAt) - 1).toISOString(), timeZoneId)}</Typography>
@@ -92,18 +94,6 @@ function GroupPage({ churchId, groupId }: { churchId: string; groupId: string })
 
       <Meetings churchId={churchId} groupId={groupId} />
     </Container>
-  )
-}
-
-/** The church's word for a group, and the group's type when it has one. */
-function GroupType({ churchId, group, groupWord }: { churchId: string; group: Group; groupWord: string }) {
-  const types = pagedState(useInfiniteQuery({ ...groupTypesQuery(churchId), enabled: group.groupTypeId !== null })).items
-  const type = types.find(t => t.id === group.groupTypeId)
-
-  return (
-    <Typography color="text.secondary" gutterBottom>
-      {type ? `${groupWord} · ${type.name}` : groupWord}
-    </Typography>
   )
 }
 
