@@ -143,6 +143,24 @@ const rowOf = (name: string) => {
   return row
 }
 
+/** A readTypes stub that holds the first read after a type is changed or added until released, as on a slow connection. */
+function holdFirstRefreshAfterChange() {
+  let release = () => {}
+  let held = false
+
+  return {
+    readTypes: (afterChange: boolean, answer: () => Response) => {
+      if (!afterChange || held) return answer()
+
+      held = true
+
+      return new Promise<Response>(resolve => (release = () => resolve(answer())))
+    },
+    release: () => release(),
+    isHeld: () => held,
+  }
+}
+
 const freshmen: GroupType = { id: 't1', name: 'Freshmen', isRetired: false }
 const seniors: GroupType = { id: 't2', name: 'Seniors', isRetired: true }
 
@@ -380,19 +398,14 @@ describe('ChurchSettings', () => {
   })
 
   it('GroupTypes_RenamedThenRetired_RetiresUnderTheNewName', async () => {
-    let release = () => {}
-    let held = false
+    const refresh = holdFirstRefreshAfterChange()
+
 
     const { changes } = mockSettingsApi({
       types: [freshmen],
       // The first refresh after the rename is slow, as on a poor connection.
-      readTypes: (afterChange, answer) => {
-        if (!afterChange || held) return answer()
+      readTypes: refresh.readTypes,
 
-        held = true
-
-        return new Promise<Response>(resolve => (release = () => resolve(answer())))
-      },
     })
 
     const { user } = renderSettings()
@@ -404,7 +417,7 @@ describe('ChurchSettings', () => {
 
     // Until the list shows the new name, nothing can act on the old one.
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled()
-    release()
+    refresh.release()
     await user.click(await screen.findByRole('button', { name: 'Retire Juniors' }))
 
     await waitFor(() => expect(changes).toHaveLength(2))
@@ -429,27 +442,22 @@ describe('ChurchSettings', () => {
   })
 
   it('GroupTypes_Retire_ReturnsFocusToTheButtonOnceTheListShowsIt', async () => {
-    let release = () => {}
-    let held = false
+    const refresh = holdFirstRefreshAfterChange()
+
 
     mockSettingsApi({
       types: [freshmen],
-      readTypes: (afterChange, answer) => {
-        if (!afterChange || held) return answer()
+      readTypes: refresh.readTypes,
 
-        held = true
-
-        return new Promise<Response>(resolve => (release = () => resolve(answer())))
-      },
     })
 
     const { user } = renderSettings()
 
     await user.click(await screen.findByRole('button', { name: 'Retire Freshmen' }))
-    await waitFor(() => expect(held).toBe(true))
+    await waitFor(() => expect(refresh.isHeld()).toBe(true))
     // A browser moves focus off a button once it is disabled while saving; jsdom does not, so this does it here.
     act(() => (document.activeElement instanceof HTMLElement ? document.activeElement.blur() : undefined))
-    release()
+    refresh.release()
 
     await waitFor(() => expect(screen.getByRole('button', { name: 'Bring back Freshmen' })).toHaveFocus())
   })
