@@ -188,6 +188,8 @@ function ManageGroup({ churchId, group, timeZoneId, focusPage }: ManageGroupProp
 
       // Someone else ended it, so there is nothing left to change: the dialog closes and says why.
       if (fresh.endsAt !== null) {
+        void queryClient.invalidateQueries({ queryKey: groupsQuery(churchId).queryKey })
+        void queryClient.invalidateQueries({ queryKey: ['church', churchId, 'people'] })
         setEditing(null)
         setEnding(null)
         enqueueSnackbar(`${fresh.name} has ended, so it can't be changed.`, { variant: 'info' })

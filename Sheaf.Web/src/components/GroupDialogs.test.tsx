@@ -494,6 +494,42 @@ describe('Group management', () => {
     expect(await screen.findByRole('link', { name: 'Wednesday village' })).toBeInTheDocument()
   })
 
+  it('EditGroup_Cancelled_ReturnsFocusToEdit', async () => {
+    mockGroupApi()
+    const { user } = renderGroupPage()
+
+    await user.click(await screen.findByRole('button', { name: 'Edit' }))
+    await user.click(await screen.findByRole('button', { name: 'Cancel' }))
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(screen.getByRole('button', { name: 'Edit' })).toHaveFocus()
+  })
+
+  it('EndGroup_EndedElsewhereThenReloaded_ClosesAndSaysWhy', async () => {
+    const { ends, changeElsewhere } = mockGroupApi()
+    const { user } = renderGroupPage()
+
+    await user.click(await screen.findByRole('button', { name: 'End village' }))
+    changeElsewhere({ endsAt: '2025-06-01T05:00:00Z' })
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'End village' }))
+    await user.click(await screen.findByRole('button', { name: 'Reload' }))
+
+    expect(await screen.findByText("Tuesday village has ended, so it can't be changed.")).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(ends).toHaveLength(1)
+  })
+
+  it('EditGroup_RefusedBecauseEnded_SaysSoInItsOwnWords', async () => {
+    mockGroupApi({ refuse: () => problem(409, { title: ENDED }) })
+    const { user } = renderGroupPage()
+
+    await user.click(await screen.findByRole('button', { name: 'Edit' }))
+    await user.click(await screen.findByRole('button', { name: 'Save' }))
+
+    expect(await screen.findByText("This village has ended, so it can't be changed.")).toBeInTheDocument()
+    expect(screen.queryByText(ENDED)).not.toBeInTheDocument()
+  })
+
   it('EditGroup_TypesFailToLoad_SaysSoAndKeepsTheGroupsType', async () => {
     const { edits } = mockGroupApi({ group: { groupTypeId: 't1' }, typesFail: true })
     const { user } = renderGroupPage()

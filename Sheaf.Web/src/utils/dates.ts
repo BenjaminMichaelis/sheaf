@@ -48,7 +48,7 @@ function zoneOffset(instant: number, timeZoneId: string) {
 
 /**
  * The instant a church calendar date (YYYY-MM-DD) begins in the church's zone, as an ISO string: the inverse of
- * churchDateOf, and, for every real clock change since 1990, the same instant as the API's ChurchCalendar.StartOf. Midnight is tried at the offset in force
+ * churchDateOf, and the same instant as the API's ChurchCalendar.StartOf for the clock changes checked since 1990 (Samoa's 2011\n * jump across the date line aside). Midnight is tried at the offset in force
  * before the day and at the one after it, and the earlier one that exists is the start: where midnight happens twice
  * that is its first occurrence. Where midnight doesn't happen at all (the clocks skip it, or even the whole date), the
  * day begins with its first instant, or the next date's if it has none.
