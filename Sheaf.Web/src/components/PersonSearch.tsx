@@ -27,6 +27,8 @@ interface PersonSearchProps {
   onPick: (person: PersonMatch) => void
   /** Offers "Create new person" last in the list; left out where people can't be created, such as households. */
   onCreate?: (name: string) => void
+  /** A line under the box saying what can be picked, read out with it; a failed search replaces it. */
+  hint?: string
 }
 
 /**
@@ -34,7 +36,7 @@ interface PersonSearchProps {
  * creatable example does, so someone not found can be added without leaving the box. Results show only what tells
  * similar names apart.
  */
-export default function PersonSearch({ churchId, label, onPick, onCreate }: PersonSearchProps) {
+export default function PersonSearch({ churchId, label, onPick, onCreate, hint }: PersonSearchProps) {
   const [input, setInput] = useState('')
   const typed = input.trim()
   const name = useDebouncedValue(typed, SEARCH_DELAY_MS)
@@ -96,7 +98,7 @@ export default function PersonSearch({ churchId, label, onPick, onCreate }: Pers
           label={label}
           // The create option follows a failed search too, so errors are shown here rather than as MUI's empty-list text.
           error={lookup.isError}
-          helperText={lookup.isError ? `Search failed: ${lookup.error.message}` : undefined}
+          helperText={lookup.isError ? `Search failed: ${lookup.error.message}` : hint}
           // As MUI's asynchronous example does, the spinner joins Autocomplete's own adornment and props.
           slotProps={{
             ...params.slotProps,

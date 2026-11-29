@@ -10,7 +10,7 @@ import { CHURCH_CONFLICT_PROBLEM_TYPE } from '@/services/apiClient'
 import { FIRST_CHURCH, SECOND_CHURCH, json, mockApi, renderApp, signedInUser } from '@/test/renderApp'
 import Groups from './Groups'
 
-type Group = components['schemas']['GroupResponse']
+type Group = components['schemas']['GroupListItemResponse']
 
 const day = 24 * 60 * 60 * 1000
 const villageSettings = { name: 'Church 1', timeZoneId: 'America/Chicago', groupLabel: 'Village', groupLabelPlural: 'Villages' }
@@ -24,6 +24,7 @@ function group(id: string, name: string, startsInDays: number, endsInDays: numbe
     startsAt: new Date(now + startsInDays * day).toISOString(),
     endsAt: endsInDays === null ? null : new Date(now + endsInDays * day).toISOString(),
     groupTypeId: null,
+    leaders: [],
     version: `v-${id}`,
   }
 }
@@ -308,3 +309,27 @@ function renderGroupsInApp() {
     '/groups',
   )
 }
+
+describe('Groups list details', () => {
+  it.each([
+    [[], 'Young adults'],
+    [['Amy'], 'Young adults · Led by Amy'],
+    [['Amy', 'Ben Leader'], 'Young adults · Led by Amy and Ben Leader'],
+    [['Amy', 'Ben Leader', 'Cy'], 'Young adults · Led by Amy, Ben Leader and Cy'],
+  ])('Groups_GroupWithTypeAndLeaders%j_ListsTheTypeAndWhoLeadsIt', async (leaders, shown) => {
+    mockApi({
+      'GET /api/auth/user': () => json(signedInUser('Staff')),
+      'GET /api/church/settings': () => json(villageSettings),
+      'GET /api/church/groups': () =>
+        json({
+          items: [{ ...group('g1', 'Tuesday village', -30), groupTypeId: 't1', leaders: leaders.map((name, i) => ({ id: `p${i}`, name })) }],
+          nextOffset: null,
+        }),
+      'GET /api/church/group-types': () => json({ items: [{ id: 't1', name: 'Young adults', isRetired: false }], nextOffset: null }),
+    })
+
+    renderApp(<Groups />, '/groups')
+
+    expect(await screen.findByText((_, element) => element?.tagName === 'P' && (element.textContent ?? '').endsWith(`· ${shown}`))).toBeInTheDocument()
+  })
+})

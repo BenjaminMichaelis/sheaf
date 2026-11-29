@@ -81,7 +81,7 @@ function mockGroupApi({ role = 'Staff', group = {}, refuse, joinedAt, typesFail 
   mockApi({
     'GET /api/auth/user': () => json(signedInUser(role)),
     'GET /api/church/settings': () => json(settings),
-    'GET /api/church/groups': () => json({ items: [stored], nextOffset: null }),
+    'GET /api/church/groups': () => json({ items: [{ ...stored, leaders: [] }], nextOffset: null }),
     'POST /api/church/groups': async request => {
       const body: GroupRequest = await request.json()
       created.push(body)

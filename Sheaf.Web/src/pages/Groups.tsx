@@ -18,11 +18,11 @@ import PagedListFooter from '@/components/PagedList'
 import { pagedState } from '@/utils/paging'
 import type { components } from '@/api/schema'
 import { useChurch } from '@/contexts/ChurchContext'
-import { createGroup, groupsQuery } from '@/services/churchQueries'
+import { createGroup, groupsQuery, groupTypesQuery } from '@/services/churchQueries'
 import { formatChurchDate } from '@/utils/dates'
 import { offersAttendance, phaseOf, type Phase } from '@/utils/groups'
 
-type Group = components['schemas']['GroupResponse']
+type Group = components['schemas']['GroupListItemResponse']
 
 /** Groups the user can reach: Staff see every group including ended ones, Leaders see the groups they lead. */
 export default function Groups() {
@@ -164,7 +164,22 @@ interface GroupListProps {
   labelledBy?: string
 }
 
+/** "Led by Amy", "Led by Amy and Ben" or "Led by Amy, Ben and Cy". */
+function ledBy(group: Group) {
+  const names = group.leaders.map(leader => leader.name)
+  const last = names.pop()
+
+  if (last === undefined) return undefined
+
+  return `Led by ${names.length === 0 ? last : `${names.join(', ')} and ${last}`}`
+}
+
 function GroupList({ groups, phase, canRecord = false, timeZoneId, label, labelledBy }: GroupListProps) {
+  const { church } = useChurch()
+  // Each group's type by name (UI-GRP-05); any member may read the church's types.
+  const types = pagedState(useInfiniteQuery({ ...groupTypesQuery(church?.churchId ?? ''), enabled: church !== null })).items
+  const typeOf = (group: Group) => types.find(type => type.id === group.groupTypeId)?.name
+
   const dates = (group: Group) => {
     if (timeZoneId === null) return undefined
     const date = (instant: string) => formatChurchDate(instant, timeZoneId)
@@ -187,7 +202,7 @@ function GroupList({ groups, phase, canRecord = false, timeZoneId, label, labell
                   {group.name}
                 </Link>
               }
-              secondary={dates(group)}
+              secondary={[dates(group), typeOf(group), ledBy(group)].filter(Boolean).join(' · ') || undefined}
             />
             {phase === 'ended' && <Chip label="Ended" size="small" />}
             {canRecord && (

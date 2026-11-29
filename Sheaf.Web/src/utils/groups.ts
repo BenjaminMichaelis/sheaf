@@ -19,3 +19,15 @@ export function phaseOf(group: Group, now: Date): Phase {
 export function offersAttendance(phase: Phase, can: (capability: Capability) => boolean): boolean {
   return phase === 'current' || (phase === 'ended' && can('recordEndedGroups'))
 }
+
+/**
+ * When someone's time in a group ends: their own end or the group's, whichever is first (ending a group leaves its
+ * assignments open, and the API reads them as ending with it). Null while neither has an end.
+ */
+export function effectiveEnd(assignmentEndsAt: string | null, groupEndsAt: string | null): string | null {
+  if (assignmentEndsAt === null) return groupEndsAt
+
+  if (groupEndsAt === null) return assignmentEndsAt
+
+  return Date.parse(assignmentEndsAt) <= Date.parse(groupEndsAt) ? assignmentEndsAt : groupEndsAt
+}
