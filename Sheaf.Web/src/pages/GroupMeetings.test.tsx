@@ -20,6 +20,8 @@ function renderGroup(group: Partial<Group>, meetings: SessionSummary[], role: 'L
     'GET /api/church/settings': () => json(settings),
     'GET /api/church/groups/g1': () => json({ ...village, ...group }),
     'GET /api/church/groups/g1/sessions': () => json({ items: meetings, nextOffset: null }),
+    'GET /api/church/groups/g1/members': () => json({ items: [], nextOffset: null }),
+    'GET /api/church/groups/g1/leaders': () => json({ items: [], nextOffset: null }),
   })
 
   return renderApp(
@@ -82,6 +84,8 @@ describe('GroupMeetings', () => {
       'GET /api/church/settings': () => json(settings),
       'GET /api/church/groups/g1': () => json(village),
       'GET /api/church/groups/g1/sessions': () => json({ items: saved, nextOffset: null }),
+    'GET /api/church/groups/g1/members': () => json({ items: [], nextOffset: null }),
+    'GET /api/church/groups/g1/leaders': () => json({ items: [], nextOffset: null }),
       'GET /api/church/groups/g1/roster': () => json([{ id: 'p-lena', name: 'Lena Leader' }]),
       'POST /api/church/groups/g1/sessions': async request => {
         const body: components['schemas']['SessionRequest'] = await request.json()

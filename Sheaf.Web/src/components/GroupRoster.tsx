@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from 'react'
+import { useId, useRef, useState, type ReactNode } from 'react'
 import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useSnackbar } from 'notistack'
 import Alert from '@mui/material/Alert'
@@ -24,6 +24,7 @@ import PersonSearch from '@/components/PersonSearch'
 import { ApiError } from '@/services/apiClient'
 import { addAssignment, assignmentsQuery, changeRole, endAssignment, groupsQuery, type AssignmentRole } from '@/services/churchQueries'
 import { churchDateOf, formatChurchDate, nextDate, startOfChurchDay } from '@/utils/dates'
+import { effectiveEnd } from '@/utils/groups'
 import { pagedState } from '@/utils/paging'
 
 type Group = components['schemas']['GroupResponse']
@@ -40,7 +41,7 @@ interface GroupRosterProps {
   timeZoneId: string
   /** The church's word for one group, e.g. "Village". */
   groupWord: string
-  /** Staff: add and end leaders and change roles, as well as manage members. */
+  /** Staff: add and end leaders and change roles, and add anyone, as well as manage members. */
   manageLeaders: boolean
 }
 
@@ -54,11 +55,14 @@ const roleWord = (role: GroupRole) => (role === 'Leader' ? 'leader' : 'member')
 
 const pathOf = (role: GroupRole): AssignmentRole => (role === 'Leader' ? 'leaders' : 'members')
 
+/** The church day before an end instant: the last day of a stint that ends then. */
+const lastDayOf = (endsAt: string, timeZoneId: string) => churchDateOf(new Date(Date.parse(endsAt) - 1), timeZoneId)
+
 /**
  * A group's people (#188 UI-GRP-03, 06, 07): its current leaders and members with dates, and everyone who has left. Those
  * who may change the roster (anyone who can see the group, which for Leaders means groups they lead) add people found
- * by name and record when someone left; Staff also add and end leaders and change roles. Nothing changes once the group
- * has an end, which the API refuses.
+ * by name and record when someone left; Staff also add and end leaders and change roles. As the API allows, people are
+ * added and roles changed only before the group has an end, and a leave can be recorded until the group's last day.
  */
 export default function GroupRoster({ churchId, group, timeZoneId, groupWord, manageLeaders }: GroupRosterProps) {
   const headingId = useId()
@@ -68,30 +72,64 @@ export default function GroupRoster({ churchId, group, timeZoneId, groupWord, ma
   const leaderState = pagedState(leaders)
   const memberState = pagedState(members)
   const [action, setAction] = useState<RosterAction | null>(null)
-  // The button that opened the dialog, to return focus to; the section heading when that row has moved or gone.
+  // The control that opened the dialog, to return focus to; the section heading when that row has moved or gone.
   const opener = useRef<HTMLElement | null>(null)
   const word = groupWord.toLowerCase()
-  const editable = group.endsAt === null
 
   // As the groups list does, 'now' is when this renders, so a date passing shows on the next render.
   const now = new Date().getTime()
+  const groupEnded = group.endsAt !== null && Date.parse(group.endsAt) <= now
+  // Adding people and changing roles stop once the group has an end; a leave can be recorded until it has ended.
+  const canAdd = group.endsAt === null
+  const canEnd = !groupEnded
+
+  const endOf = (a: Assignment) => effectiveEnd(a.endsAt, group.endsAt)
+
+  const isPast = (a: Assignment) => {
+    const end = endOf(a)
+
+    return end !== null && Date.parse(end) <= now
+  }
+
   const all = [...leaderState.items, ...memberState.items]
-  const current = (role: GroupRole) => all.filter(a => a.role === role && (a.endsAt === null || Date.parse(a.endsAt) > now))
-  const past = all.filter(a => a.endsAt !== null && Date.parse(a.endsAt) <= now).sort((a, b) => Date.parse(b.endsAt ?? '') - Date.parse(a.endsAt ?? ''))
+  const current = (role: GroupRole) => all.filter(a => a.role === role && !isPast(a))
+  const past = all.filter(isPast).sort((a, b) => Date.parse(endOf(b) ?? '') - Date.parse(endOf(a) ?? ''))
 
   const day = (instant: string) => formatChurchDate(instant, timeZoneId)
-  // An end is when their time in it stopped, so their last day is the day before that instant.
-  const lastDay = (endsAt: string) => day(new Date(Date.parse(endsAt) - 1).toISOString())
 
   const datesOf = (a: Assignment) => {
     const started = Date.parse(a.startsAt) > now ? `Starts ${day(a.startsAt)}` : `Since ${day(a.startsAt)}`
+    const end = endOf(a)
 
-    return a.endsAt === null ? started : `${started}, last day ${lastDay(a.endsAt)}`
+    return end === null ? started : `${started}, last day ${day(new Date(Date.parse(end) - 1).toISOString())}`
   }
 
-  const open = (next: RosterAction, element: HTMLElement | null) => {
-    opener.current = element
+  const open = (next: RosterAction, element: Element | null) => {
+    opener.current = element instanceof HTMLElement ? element : null
     setAction(next)
+  }
+
+  // Only a stint with no end yet can end or change role; one already given an end is settled.
+  const actionsFor = (a: Assignment) => {
+    if (a.endsAt !== null || !canEnd) return null
+
+    const toggle = a.role === 'Leader' ? 'Make member' : 'Make leader'
+    const leave = a.role === 'Leader' ? 'Stepped down' : 'Left'
+
+    return (
+      <>
+        {manageLeaders && canAdd && (
+          <Button size="small" onClick={event => open({ kind: 'role', assignment: a }, event.currentTarget)} aria-label={`${toggle}: ${a.personName}`}>
+            {toggle}
+          </Button>
+        )}
+        {(a.role === 'Member' || manageLeaders) && (
+          <Button size="small" onClick={event => open({ kind: 'end', assignment: a }, event.currentTarget)} aria-label={`${leave}: ${a.personName}`}>
+            {leave}
+          </Button>
+        )}
+      </>
+    )
   }
 
   const firstError = leaderState.firstPageError ?? memberState.firstPageError
@@ -118,55 +156,22 @@ export default function GroupRoster({ churchId, group, timeZoneId, groupWord, ma
         </Alert>
       )}
 
-      {editable && (
+      {canAdd && (
         <Box sx={{ mb: 2 }}>
-          <PersonSearch churchId={churchId} label={`Add someone to this ${word}`} onPick={person => open({ kind: 'add', person }, null)} />
+          <PersonSearch churchId={churchId} label={`Add someone to this ${word}`} onPick={person => open({ kind: 'add', person }, document.activeElement)} />
+          {/* The search finds anyone, but the API lets Leaders add only people already on one of their rosters. */}
+          {!manageLeaders && (
+            <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
+              You can add people who are already in one of your {word}s.
+            </Typography>
+          )}
         </Box>
       )}
 
-      <RosterList
-        title="Leaders"
-        assignments={current('Leader')}
-        loaded={leaderState.loaded}
-        empty="No leaders."
-        datesOf={datesOf}
-        actions={a =>
-          editable &&
-          manageLeaders && (
-            <>
-              <Button size="small" onClick={event => open({ kind: 'role', assignment: a }, event.currentTarget)} aria-label={`Make ${a.personName} a member`}>
-                Make member
-              </Button>
-              <Button size="small" onClick={event => open({ kind: 'end', assignment: a }, event.currentTarget)} aria-label={`${a.personName} stepped down`}>
-                Stepped down
-              </Button>
-            </>
-          )
-        }
-      />
+      <RosterList title="Leaders" assignments={current('Leader')} loaded={leaderState.loaded} empty="No leaders." datesOf={datesOf} actions={actionsFor} />
       <PagedListFooter state={leaderState} fetchNextPage={() => void leaders.fetchNextPage()} />
 
-      <RosterList
-        title="Members"
-        assignments={current('Member')}
-        loaded={memberState.loaded}
-        empty="No members."
-        datesOf={datesOf}
-        actions={a =>
-          editable && (
-            <>
-              {manageLeaders && (
-                <Button size="small" onClick={event => open({ kind: 'role', assignment: a }, event.currentTarget)} aria-label={`Make ${a.personName} a leader`}>
-                  Make leader
-                </Button>
-              )}
-              <Button size="small" onClick={event => open({ kind: 'end', assignment: a }, event.currentTarget)} aria-label={`${a.personName} left`}>
-                Left
-              </Button>
-            </>
-          )
-        }
-      />
+      <RosterList title="Members" assignments={current('Member')} loaded={memberState.loaded} empty="No members." datesOf={datesOf} actions={actionsFor} />
       <PagedListFooter state={memberState} fetchNextPage={() => void members.fetchNextPage()} />
 
       {past.length > 0 && (
@@ -179,6 +184,7 @@ export default function GroupRoster({ churchId, group, timeZoneId, groupWord, ma
         timeZoneId={timeZoneId}
         word={word}
         manageLeaders={manageLeaders}
+        past={past}
         action={action}
         onClose={() => setAction(null)}
         onClosed={() => (opener.current?.isConnected ? opener.current : heading.current)?.focus()}
@@ -193,7 +199,7 @@ interface RosterListProps {
   loaded: boolean
   empty: string
   datesOf: (assignment: Assignment) => string
-  actions?: (assignment: Assignment) => React.ReactNode
+  actions?: (assignment: Assignment) => ReactNode
 }
 
 function RosterList({ title, assignments, loaded, empty, datesOf, actions }: RosterListProps) {
@@ -227,31 +233,46 @@ interface RosterDialogProps {
   timeZoneId: string
   word: string
   manageLeaders: boolean
+  /** Who has left, to explain an add refused because their earlier time overlaps. */
+  past: Assignment[]
   action: RosterAction | null
   onClose: () => void
   /** Called once the dialog has finished closing, to put focus back. */
   onClosed: () => void
 }
 
-/** Why the API refused a roster change, in words about what to fix. */
-function reasonFor(error: Error, action: RosterAction, word: string) {
+/** Why the API refused a roster change, in words about what to fix or what has changed. */
+function reasonFor(error: Error, action: RosterAction, word: string, manageLeaders: boolean, past: Assignment[], timeZoneId: string) {
   if (!(error instanceof ApiError)) return error.message
 
-  if (action.kind === 'add' && error.status === 409) return `${action.person.name} is already in this ${word}. To change their role, use the buttons beside their name.`
+  if (action.kind === 'add' && error.status === 409) {
+    const earlier = past.find(a => a.personId === action.person.id)?.endsAt
 
-  if (action.kind === 'add' && error.status === 404) return `You can add only people already in one of your ${word}s. Staff can add anyone.`
+    // The API refuses an add that overlaps their time in it, and any add once the group has an end.
+    return earlier
+      ? `${action.person.name} was in this ${word} until ${formatChurchDate(`${lastDayOf(earlier, timeZoneId)}T12:00:00Z`, 'UTC')}. Pick a day after that.`
+      : `${action.person.name} can't be added: they're already in this ${word} then, or it has ended.`
+  }
 
-  if (error.status === 400) return action.kind === 'end' ? `Pick a day on or after they joined.` : `Pick a day on or after the ${word} started and after they joined.`
+  if (action.kind === 'add' && error.status === 404 && !manageLeaders) return `You can add only people already in one of your ${word}s. Staff can add anyone.`
+
+  if (action.kind === 'role' && error.status === 409) return `This ${word} has ended, so roles can't change.`
+
+  if (error.status === 404) return `This has changed since it was shown. The ${word} has been reloaded.`
+
+  if (error.status === 400) return action.kind === 'end' ? `Pick a day on or after they joined, and no later than the ${word}'s last day.` : `Pick a day on or after the ${word} started and after they joined.`
 
   return error.message
 }
 
 /** Confirms a roster change with the date it takes effect, then makes it. */
-function RosterDialog({ churchId, group, timeZoneId, word, manageLeaders, action, onClose, onClosed }: RosterDialogProps) {
+function RosterDialog({ churchId, group, timeZoneId, word, manageLeaders, past, action, onClose, onClosed }: RosterDialogProps) {
   const queryClient = useQueryClient()
   const { enqueueSnackbar } = useSnackbar()
   // Set on the click itself, so a quick double click makes one change.
   const sending = useRef(false)
+  // Everything under the group: its details (a new version), its people, and its meetings' rosters of who was absent.
+  const groupKey = ['church', churchId, 'groups', group.id]
 
   const save = useMutation({
     mutationFn: ({ next, date, role }: { next: RosterAction; date: string; role: GroupRole }) => {
@@ -265,11 +286,11 @@ function RosterDialog({ churchId, group, timeZoneId, word, manageLeaders, action
           return changeRole(churchId, group.id, next.assignment.id, next.assignment.role === 'Leader' ? 'Member' : 'Leader', startOfChurchDay(date, timeZoneId))
       }
     },
-    onSuccess: (saved, { next }) => {
-      // Every roster change gives the group a new version, so its details, roster and meetings' rosters are refetched.
-      void queryClient.invalidateQueries({ queryKey: ['church', churchId, 'groups', group.id] })
+    onSuccess: async (saved, { next }) => {
       void queryClient.invalidateQueries({ queryKey: groupsQuery(churchId).queryKey })
       void queryClient.invalidateQueries({ queryKey: ['church', churchId, 'people'] })
+      // The dialog closes once the lists show the change, so focus never goes to a row that is about to move.
+      await queryClient.invalidateQueries({ queryKey: groupKey })
 
       const name = saved.personName
 
@@ -278,6 +299,10 @@ function RosterDialog({ churchId, group, timeZoneId, word, manageLeaders, action
 
       enqueueSnackbar(message, { variant: 'success' })
       onClose()
+    },
+    // A refusal can mean the group or the person's time in it changed meanwhile, so it is shown as it is now.
+    onError: error => {
+      if (error instanceof ApiError && [400, 404, 409].includes(error.status)) void queryClient.invalidateQueries({ queryKey: groupKey })
     },
     onSettled: () => {
       sending.current = false
@@ -295,7 +320,7 @@ function RosterDialog({ churchId, group, timeZoneId, word, manageLeaders, action
       onClose={save.isPending ? undefined : close}
       fullWidth
       maxWidth="xs"
-      // Focus goes back to the button used if its row is still there, or to the section if not; onClosed decides.
+      // Focus goes back to what was used if its row is still there, or to the section if not; onClosed decides.
       disableRestoreFocus
       slotProps={{ transition: { onExited: onClosed } }}
     >
@@ -308,7 +333,7 @@ function RosterDialog({ churchId, group, timeZoneId, word, manageLeaders, action
           word={word}
           manageLeaders={manageLeaders}
           saving={save.isPending}
-          error={save.error && !save.isPending ? reasonFor(save.error, action, word) : null}
+          error={save.error && !save.isPending ? reasonFor(save.error, action, word, manageLeaders, past, timeZoneId) : null}
           onSave={(date, role) => {
             if (sending.current) return
 
@@ -339,7 +364,10 @@ function RosterForm({ action, group, timeZoneId, word, manageLeaders, saving, er
   const groupStart = churchDateOf(group.startsAt, timeZoneId)
   const assignmentStart = action.kind === 'add' ? groupStart : churchDateOf(action.assignment.startsAt, timeZoneId)
   const earliest = assignmentStart > groupStart ? assignmentStart : groupStart
-  const [date, setDate] = useState(today < earliest ? earliest : today)
+  // A leave can be recorded until the group's last day, when it has an end still to come.
+  const latest = action.kind === 'end' && group.endsAt !== null ? lastDayOf(group.endsAt, timeZoneId) : undefined
+  const withinRange = (date: string) => (latest !== undefined && date > latest ? latest : date < earliest ? earliest : date)
+  const [date, setDate] = useState(withinRange(today))
   const [role, setRole] = useState<GroupRole>('Member')
 
   const title =
@@ -378,7 +406,7 @@ function RosterForm({ action, group, timeZoneId, word, manageLeaders, saving, er
             required
             disabled={saving}
             helperText={action.kind === 'end' ? `Their time in the ${word} ends when this day does.` : undefined}
-            slotProps={{ inputLabel: { shrink: true }, htmlInput: { min: earliest } }}
+            slotProps={{ inputLabel: { shrink: true }, htmlInput: { min: earliest, max: latest } }}
           />
           {error && <Alert severity="error">{error}</Alert>}
         </Stack>

@@ -309,3 +309,27 @@ function renderGroupsInApp() {
     '/groups',
   )
 }
+
+describe('Groups list details', () => {
+  it.each([
+    [[], 'Young adults'],
+    [['Amy'], 'Young adults · Led by Amy'],
+    [['Amy', 'Ben Leader'], 'Young adults · Led by Amy and Ben Leader'],
+    [['Amy', 'Ben Leader', 'Cy'], 'Young adults · Led by Amy, Ben Leader and Cy'],
+  ])('Groups_GroupWithTypeAndLeaders%j_ListsTheTypeAndWhoLeadsIt', async (leaders, shown) => {
+    mockApi({
+      'GET /api/auth/user': () => json(signedInUser('Staff')),
+      'GET /api/church/settings': () => json(villageSettings),
+      'GET /api/church/groups': () =>
+        json({
+          items: [{ ...group('g1', 'Tuesday village', -30), groupTypeId: 't1', leaders: leaders.map((name, i) => ({ id: `p${i}`, name })) }],
+          nextOffset: null,
+        }),
+      'GET /api/church/group-types': () => json({ items: [{ id: 't1', name: 'Young adults', isRetired: false }], nextOffset: null }),
+    })
+
+    renderApp(<Groups />, '/groups')
+
+    expect(await screen.findByText(new RegExp(`· ${shown.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`))).toBeInTheDocument()
+  })
+})

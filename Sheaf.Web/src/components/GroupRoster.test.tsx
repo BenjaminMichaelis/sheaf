@@ -3,7 +3,6 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import type { components } from '@/api/schema'
 import GroupMeetings from '@/pages/GroupMeetings'
-import Groups from '@/pages/Groups'
 import { json, mockApi, renderApp, signedInUser, type ChurchRole } from '@/test/renderApp'
 import { churchDateOf, formatChurchDate, nextDate, startOfChurchDay } from '@/utils/dates'
 
@@ -12,6 +11,8 @@ type Group = components['schemas']['GroupResponse']
 type Assignment = components['schemas']['AssignmentResponse']
 
 type ProblemDetails = components['schemas']['HttpValidationProblemDetails']
+
+type User = ReturnType<typeof renderApp>['user']
 
 const TIME_ZONE = 'America/Chicago'
 const settings = { name: 'Church 1', timeZoneId: TIME_ZONE, groupLabel: 'Village', groupLabelPlural: 'Villages' }
@@ -22,8 +23,13 @@ const lena: Assignment = { id: 'a1', personId: 'p-lena', personName: 'Lena Leade
 const max: Assignment = { id: 'a2', personId: 'p-max', personName: 'Max Member', role: 'Member', startsAt: '2025-02-01T06:00:00Z', endsAt: null }
 const pat: Assignment = { id: 'a3', personId: 'p-pat', personName: 'Pat Past', role: 'Member', startsAt: '2025-01-01T06:00:00Z', endsAt: '2025-06-01T05:00:00Z' }
 
-const problem = (status: number, body: ProblemDetails) =>
-  new Response(JSON.stringify({ status, ...body }), { status, headers: { 'content-type': 'application/problem+json' } })
+/** The API's titles (TrackerEndpoints). */
+const INVALID_INPUT = 'Invalid tracker input.'
+const CONFLICT = 'The resource changed or the group has ended.'
+const NOT_FOUND = 'The tracker resource was not found.'
+
+const problem = (status: number, title: string) =>
+  new Response(JSON.stringify({ status, title } satisfies ProblemDetails), { status, headers: { 'content-type': 'application/problem+json' } })
 
 const day = (instant: string) => formatChurchDate(instant, TIME_ZONE)
 const today = () => churchDateOf(new Date(), TIME_ZONE)
@@ -32,75 +38,126 @@ interface ApiOptions {
   role?: ChurchRole
   group?: Partial<Group>
   assignments?: Assignment[]
-  /** Answers an add, end or role change instead of saving it, to model a refusal. */
-  refuse?: () => Response
+  /** People the caller may add, as the API's TrackerScope.People decides; Staff may add anyone. */
+  addable?: string[]
+  /** Reading the roster fails until the returned function is called. */
+  failReads?: boolean
+  /** After a change, reading the roster waits until released, as on a slow connection. */
+  slowRefresh?: boolean
 }
 
-/** A stand-in that keeps the group's assignments and changes them as the API does. */
-function mockRosterApi({ role = 'Staff', group = {}, assignments = [lena, max, pat], refuse }: ApiOptions = {}) {
+/** A stand-in that keeps the group's assignments and applies the API's rules for changing them (AssignmentService). */
+function mockRosterApi({ role = 'Staff', group = {}, assignments = [lena, max, pat], addable, failReads = false, slowRefresh = false }: ApiOptions = {}) {
   let stored = [...assignments]
+  let currentGroup = { ...village, ...group }
+  let readsFail = failReads
   const sent: { path: string; body: unknown }[] = []
   let ids = 10
 
-  const listed = (assignmentRole: Assignment['role']) =>
-    json({ items: stored.filter(a => a.role === assignmentRole).sort((a, b) => a.startsAt.localeCompare(b.startsAt)), nextOffset: null })
+  let release = () => {}
+  const held = new Promise<void>(resolve => (release = resolve))
 
-  const write = (apply: (body: { personId: string; startsAt: string; endsAt: string; role: Assignment['role'] }, path: string) => Assignment) =>
-    async (request: Request) => {
-      const body = await request.json()
-      const path = new URL(request.url).pathname
-      sent.push({ path, body })
+  const listed = async (assignmentRole: Assignment['role']) => {
+    if (slowRefresh && sent.length > 0) await held
 
-      if (refuse) return refuse()
+    return readsFail
+      ? problem(503, 'Unavailable.')
+      : json({ items: stored.filter(a => a.role === assignmentRole).sort((a, b) => a.startsAt.localeCompare(b.startsAt)), nextOffset: null })
+  }
 
-      return json(apply(body, path), path.endsWith('/members') || path.endsWith('/leaders') ? 201 : 200)
+  const add = (assignmentRole: Assignment['role']) => async (request: Request) => {
+    const body: { personId: string; startsAt: string } = await request.json()
+    sent.push({ path: new URL(request.url).pathname, body })
+
+    if (currentGroup.endsAt !== null) return problem(409, CONFLICT)
+
+    if (body.startsAt < currentGroup.startsAt) return problem(400, INVALID_INPUT)
+
+    if (role !== 'Staff' && role !== 'Admin' && !(addable ?? []).includes(body.personId)) return problem(404, NOT_FOUND)
+
+    if (stored.some(a => a.personId === body.personId && (a.endsAt === null || a.endsAt > body.startsAt))) return problem(409, CONFLICT)
+
+    ids += 1
+    const created: Assignment = { id: `a${ids}`, personId: body.personId, personName: zoe.name, role: assignmentRole, startsAt: body.startsAt, endsAt: null }
+    stored = [...stored, created]
+
+    return json(created, 201)
+  }
+
+  const end = (a: Assignment) => async (request: Request) => {
+    const body: { endsAt: string } = await request.json()
+    sent.push({ path: new URL(request.url).pathname, body })
+    const current = stored.find(s => s.id === a.id && s.role === a.role)
+
+    if (!current) return problem(404, NOT_FOUND)
+
+    if ((currentGroup.endsAt !== null && body.endsAt > currentGroup.endsAt) || current.endsAt !== null || body.endsAt < current.startsAt) return problem(400, INVALID_INPUT)
+
+    const ended = { ...current, endsAt: body.endsAt }
+    stored = stored.map(s => (s.id === a.id ? ended : s))
+
+    return json(ended)
+  }
+
+  const changeRole = (a: Assignment) => async (request: Request) => {
+    const body: { role: Assignment['role']; startsAt: string } = await request.json()
+    sent.push({ path: new URL(request.url).pathname, body })
+    const current = stored.find(s => s.id === a.id)
+
+    if (!current) return problem(404, NOT_FOUND)
+
+    if (currentGroup.endsAt !== null) return problem(409, CONFLICT)
+
+    if (body.role === current.role || current.endsAt !== null || body.startsAt < current.startsAt) return problem(400, INVALID_INPUT)
+
+    // From the day they started, the role simply changes; later, the old stint ends and a new one begins.
+    if (body.startsAt === current.startsAt) {
+      const changed = { ...current, role: body.role }
+      stored = stored.map(s => (s.id === a.id ? changed : s))
+
+      return json(changed)
     }
 
-  const add = (assignmentRole: Assignment['role']) =>
-    write(body => {
-      ids += 1
-      const person = body.personId === zoe.id ? zoe.name : body.personId
-      const created: Assignment = { id: `a${ids}`, personId: body.personId, personName: person, role: assignmentRole, startsAt: body.startsAt, endsAt: null }
-      stored = [...stored, created]
+    ids += 1
+    const next: Assignment = { ...current, id: `a${ids}`, role: body.role, startsAt: body.startsAt, endsAt: null }
+    stored = [...stored.map(s => (s.id === a.id ? { ...s, endsAt: body.startsAt } : s)), next]
 
-      return created
-    })
-
-  const end = (id: string) =>
-    write(body => {
-      const ended = { ...(stored.find(a => a.id === id) ?? lena), endsAt: body.endsAt }
-      stored = stored.map(a => (a.id === id ? ended : a))
-
-      return ended
-    })
-
-  const changeRole = (id: string) =>
-    write(body => {
-      const current = stored.find(a => a.id === id) ?? lena
-      ids += 1
-      const next: Assignment = { ...current, id: `a${ids}`, role: body.role, startsAt: body.startsAt, endsAt: null }
-      stored = [...stored.map(a => (a.id === id ? { ...a, endsAt: body.startsAt } : a)), next]
-
-      return next
-    })
+    return json(next)
+  }
 
   mockApi({
     'GET /api/auth/user': () => json(signedInUser(role)),
     'GET /api/church/settings': () => json(settings),
-    'GET /api/church/groups/g1': () => json({ ...village, ...group }),
+    'GET /api/church/groups/g1': () => json(currentGroup),
     'GET /api/church/groups/g1/sessions': () => json({ items: [], nextOffset: null }),
     'GET /api/church/groups/g1/members': () => listed('Member'),
     'GET /api/church/groups/g1/leaders': () => listed('Leader'),
     'GET /api/church/people/lookup': () => json([zoe]),
     'POST /api/church/groups/g1/members': add('Member'),
     'POST /api/church/groups/g1/leaders': add('Leader'),
-    'POST /api/church/groups/g1/members/a2/end': end('a2'),
-    'POST /api/church/groups/g1/leaders/a1/end': end('a1'),
-    'POST /api/church/groups/g1/assignments/a2/role': changeRole('a2'),
-    'POST /api/church/groups/g1/assignments/a1/role': changeRole('a1'),
+    ...Object.fromEntries(
+      assignments.flatMap(a => [
+        [`POST /api/church/groups/g1/${a.role === 'Leader' ? 'leaders' : 'members'}/${a.id}/end`, end(a)],
+        [`POST /api/church/groups/g1/assignments/${a.id}/role`, changeRole(a)],
+      ]),
+    ),
   })
 
-  return { sent }
+  /** Another Staff member ends the group meanwhile. */
+  const endGroupElsewhere = (endsAt: string) => {
+    currentGroup = { ...currentGroup, endsAt, version: 'v2' }
+  }
+
+  const fixReads = () => {
+    readsFail = false
+  }
+
+  /** Someone else records the end of a stint meanwhile. */
+  const endStintElsewhere = (id: string, endsAt: string) => {
+    stored = stored.map(s => (s.id === id ? { ...s, endsAt } : s))
+  }
+
+  return { sent, endGroupElsewhere, fixReads, endStintElsewhere, releaseRefresh: () => release() }
 }
 
 function renderGroupPage() {
@@ -115,14 +172,31 @@ function renderGroupPage() {
 const list = (name: string) => screen.findByRole('list', { name })
 
 /** Finds Zoe with the name search and picks her. */
-async function pickZoe(user: ReturnType<typeof renderApp>['user']) {
+async function pickZoe(user: User) {
   await user.type(await screen.findByRole('combobox', { name: 'Add someone to this village' }), 'Zoe')
   await user.click(await screen.findByRole('option', { name: /^Zoe Visitor/ }))
 }
 
+/** Opens a row's action, sets the dialog's date, and saves. */
+async function saveWithDate(user: User, button: string, label: RegExp, date?: string) {
+  await user.click(await screen.findByRole('button', { name: button }))
+  const dialog = await screen.findByRole('dialog')
+
+  if (date !== undefined) {
+    await user.clear(within(dialog).getByLabelText(label))
+    await user.type(within(dialog).getByLabelText(label), date)
+  }
+
+  await user.click(within(dialog).getByRole('button', { name: /^(Save|Add)$/ }))
+
+  return dialog
+}
+
 describe('GroupRoster', () => {
   it('GroupRoster_CurrentAndPastPeople_ListsEachWithDatesLinkingToThem', async () => {
-    mockRosterApi({ assignments: [lena, max, pat, { ...max, id: 'a4', personId: 'p-new', personName: 'Nia New', startsAt: '2099-01-01T06:00:00Z' }] })
+    const later: Assignment = { ...max, id: 'a4', personId: 'p-new', personName: 'Nia New', startsAt: '2099-01-01T06:00:00Z' }
+    const pastLeader: Assignment = { ...lena, id: 'a5', personId: 'p-ola', personName: 'Ola Old', endsAt: '2025-03-01T06:00:00Z' }
+    mockRosterApi({ assignments: [lena, max, pat, later, pastLeader] })
     renderGroupPage()
 
     const leaders = await list('Leaders')
@@ -131,34 +205,74 @@ describe('GroupRoster', () => {
     const members = await list('Members')
     expect(within(members).getByText('Max Member')).toBeInTheDocument()
     // Someone added to start later is listed with when they start.
-    expect(within(members).getByText(`Starts ${day('2099-01-01T06:00:00Z')}`)).toBeInTheDocument()
-    // Those who left stay as history with their role and last day (UI-GRP-06).
+    expect(within(members).getByText(`Starts ${day(later.startsAt)}`)).toBeInTheDocument()
+    // Those who left stay as history with their role and last day, the most recent first (UI-GRP-06).
     const past = await list('Past')
-    expect(within(past).getByText('Pat Past')).toBeInTheDocument()
+    expect(within(past).getAllByRole('link').map(link => link.textContent)).toEqual(['Pat Past', 'Ola Old'])
     expect(within(past).getByText(`Member, Since ${day(pat.startsAt)}, last day ${day('2025-05-31T12:00:00Z')}`)).toBeInTheDocument()
-    expect(within(members).queryByText('Pat Past')).not.toBeInTheDocument()
+    expect(within(past).getByText(`Leader, Since ${day(lena.startsAt)}, last day ${day('2025-02-28T12:00:00Z')}`)).toBeInTheDocument()
   })
 
-  it('GroupRoster_Leader_ManagesMembersButNotLeaders', async () => {
+  it('GroupRoster_GroupEnded_ListsEveryoneAsPastUpToItsLastDayWithNoChanges', async () => {
+    mockRosterApi({ group: { endsAt: '2025-09-01T05:00:00Z' } })
+    renderGroupPage()
+
+    // Ending a group leaves people's assignments open; their time in it ends with it.
+    const past = await list('Past')
+    expect(within(past).getByText(`Leader, Since ${day(lena.startsAt)}, last day ${day('2025-08-31T12:00:00Z')}`)).toBeInTheDocument()
+    expect(within(past).getByText('Max Member')).toBeInTheDocument()
+    expect(screen.getByText('No leaders.')).toBeInTheDocument()
+    expect(screen.queryByRole('combobox', { name: 'Add someone to this village' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^(Left|Stepped down|Make)/ })).not.toBeInTheDocument()
+  })
+
+  it('GroupRoster_GroupEndingLater_RecordsLeavesUpToItsLastDayButAddsNoOne', async () => {
+    const { sent } = mockRosterApi({ group: { endsAt: '2099-06-01T05:00:00Z' } })
+    const { user } = renderGroupPage()
+
+    expect(await screen.findByRole('button', { name: 'Left: Max Member' })).toBeInTheDocument()
+    expect(screen.queryByRole('combobox', { name: 'Add someone to this village' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Make leader: Max Member' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Left: Max Member' }))
+
+    expect(within(await screen.findByRole('dialog')).getByLabelText(/Last day/)).toHaveAttribute('max', '2099-05-31')
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(sent).toHaveLength(1))
+  })
+
+  it.each(['Staff', 'Admin'] as const)('GroupRoster_%s_ManagesLeadersAndMembers', async role => {
+    mockRosterApi({ role })
+    renderGroupPage()
+
+    expect(await screen.findByRole('button', { name: 'Make member: Lena Leader' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Stepped down: Lena Leader' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Make leader: Max Member' })).toBeInTheDocument()
+    expect(screen.queryByText(/You can add people who are already in one of your villages/)).not.toBeInTheDocument()
+  })
+
+  it('GroupRoster_Leader_ManagesMembersOnlyAndIsToldWhoTheyCanAdd', async () => {
     mockRosterApi({ role: 'Leader' })
     renderGroupPage()
 
-    expect(await screen.findByRole('button', { name: 'Max Member left' })).toBeInTheDocument()
-    expect(screen.getByRole('combobox', { name: 'Add someone to this village' })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Make Max Member a leader' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Lena Leader stepped down' })).not.toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Left: Max Member' })).toBeInTheDocument()
+    expect(screen.getByText('You can add people who are already in one of your villages.')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Make leader: Max Member' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Lena Leader/ })).not.toBeInTheDocument()
   })
 
-  it('GroupRoster_GroupHasAnEnd_OffersNoChanges', async () => {
-    mockRosterApi({ group: { endsAt: '2099-06-01T05:00:00Z' } })
-    renderGroupPage()
+  it('GroupRoster_RosterFailsToLoad_RetriesBothLists', async () => {
+    const { fixReads } = mockRosterApi({ failReads: true })
+    const { user } = renderGroupPage()
 
-    expect(await list('Members')).toBeInTheDocument()
-    expect(screen.queryByRole('combobox', { name: 'Add someone to this village' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Max Member left' })).not.toBeInTheDocument()
+    const alert = await screen.findByText('Unavailable.')
+    fixReads()
+    await user.click(within(alert.closest('[role="alert"]') ?? alert).getByRole('button', { name: 'Retry' }))
+
+    expect(within(await list('Leaders')).getByText('Lena Leader')).toBeInTheDocument()
+    expect(within(await list('Members')).getByText('Max Member')).toBeInTheDocument()
   })
 
-  it('AddPerson_StaffAddsALeader_SendsStartOfTheirFirstDay', async () => {
+  it('AddPerson_StaffAddsALeader_SendsStartOfTheirFirstDayAndFocusesTheSearch', async () => {
     const { sent } = mockRosterApi()
     const { user } = renderGroupPage()
 
@@ -172,10 +286,13 @@ describe('GroupRoster', () => {
 
     expect(await within(await list('Leaders')).findByText('Zoe Visitor')).toBeInTheDocument()
     expect(sent).toEqual([{ path: '/api/church/groups/g1/leaders', body: { personId: 'p-zoe', startsAt: startOfChurchDay('2026-03-01', TIME_ZONE) } }])
+    expect(screen.getByText('Zoe Visitor added as a leader.')).toBeInTheDocument()
+    // Ready for the next person.
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Add someone to this village' })).toHaveFocus())
   })
 
-  it('AddPerson_LeaderAddsAMember_HasNoRoleChoice', async () => {
-    const { sent } = mockRosterApi({ role: 'Leader' })
+  it('AddPerson_LeaderAddsSomeoneFromTheirGroups_AddsThemAsAMemberWithNoRoleChoice', async () => {
+    const { sent } = mockRosterApi({ role: 'Leader', addable: [zoe.id] })
     const { user } = renderGroupPage()
 
     await pickZoe(user)
@@ -187,18 +304,41 @@ describe('GroupRoster', () => {
     expect(sent).toEqual([{ path: '/api/church/groups/g1/members', body: { personId: 'p-zoe', startsAt: startOfChurchDay(today(), TIME_ZONE) } }])
   })
 
-  it.each([
-    [404, 'You can add only people already in one of your villages. Staff can add anyone.'],
-    [409, 'Zoe Visitor is already in this village. To change their role, use the buttons beside their name.'],
-    [400, 'Pick a day on or after the village started and after they joined.'],
-  ])('AddPerson_Refused%s_SaysWhatToFix', async (status, reason) => {
-    mockRosterApi({ refuse: () => problem(status, { title: 'Refused.' }) })
+  it('AddPerson_LeaderAddsSomeoneOutsideTheirGroups_SaysWhoTheyCanAdd', async () => {
+    mockRosterApi({ role: 'Leader' })
     const { user } = renderGroupPage()
 
     await pickZoe(user)
     await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Add' }))
 
-    expect(await screen.findByText(reason)).toBeInTheDocument()
+    expect(await screen.findByText('You can add only people already in one of your villages. Staff can add anyone.')).toBeInTheDocument()
+  })
+
+  it('AddPerson_SomeoneWhoLeftAddedBackTooEarly_SaysWhenTheyLeft', async () => {
+    mockRosterApi({ assignments: [lena, { ...pat, personId: zoe.id, personName: zoe.name }] })
+    const { user } = renderGroupPage()
+
+    await pickZoe(user)
+    const dialog = await screen.findByRole('dialog')
+    await user.clear(within(dialog).getByLabelText(/Joined/))
+    await user.type(within(dialog).getByLabelText(/Joined/), '2025-03-01')
+    await user.click(within(dialog).getByRole('button', { name: 'Add' }))
+
+    expect(await screen.findByText(`Zoe Visitor was in this village until ${day('2025-05-31T12:00:00Z')}. Pick a day after that.`)).toBeInTheDocument()
+  })
+
+  it('AddPerson_GroupEndedElsewhere_SaysSoAndStopsOfferingAdds', async () => {
+    const { endGroupElsewhere } = mockRosterApi()
+    const { user } = renderGroupPage()
+
+    await pickZoe(user)
+    endGroupElsewhere('2099-06-01T05:00:00Z')
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Add' }))
+
+    expect(await screen.findByText("Zoe Visitor can't be added: they're already in this village then, or it has ended.")).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    // The page now shows the end, so adding is no longer offered.
+    await waitFor(() => expect(screen.queryByRole('combobox', { name: 'Add someone to this village' })).not.toBeInTheDocument())
   })
 
   it('AddPerson_DoubleClicked_AddsOnce', async () => {
@@ -214,107 +354,123 @@ describe('GroupRoster', () => {
     expect(sent).toHaveLength(1)
   })
 
-  it('MemberLeft_LastDayChosen_EndsWhenTheNextDayBeginsMovesThemToPastAndFocusesTheSection', async () => {
+  it.each([
+    ['member', 'Left: Max Member', '/api/church/groups/g1/members/a2/end', 'Max Member'],
+    ['leader', 'Stepped down: Lena Leader', '/api/church/groups/g1/leaders/a1/end', 'Lena Leader'],
+  ])('EndStint_A%sWithAPastLastDay_EndsWhenTheNextDayBeginsAndMovesThemToPast', async (_, button, path, name) => {
     const { sent } = mockRosterApi()
     const { user } = renderGroupPage()
 
-    await user.click(await screen.findByRole('button', { name: 'Max Member left' }))
-    const dialog = await screen.findByRole('dialog', { name: 'Max Member left' })
-    await user.clear(within(dialog).getByLabelText(/Last day/))
-    await user.type(within(dialog).getByLabelText(/Last day/), '2025-03-01')
-    await user.click(within(dialog).getByRole('button', { name: 'Save' }))
+    await saveWithDate(user, button, /Last day/, '2025-03-01')
 
-    expect(await within(await list('Past')).findByText('Max Member')).toBeInTheDocument()
-    expect(sent).toEqual([{ path: '/api/church/groups/g1/members/a2/end', body: { endsAt: startOfChurchDay(nextDate('2025-03-01'), TIME_ZONE) } }])
+    expect(await within(await list('Past')).findByText(name)).toBeInTheDocument()
+    expect(sent).toEqual([{ path, body: { endsAt: startOfChurchDay(nextDate('2025-03-01'), TIME_ZONE) } }])
     // Their row has moved to Past, so focus goes to the section.
     await waitFor(() => expect(screen.getByRole('heading', { name: 'People' })).toHaveFocus())
   })
 
-  it('MemberLeft_Refused_SaysWhatToFix', async () => {
-    mockRosterApi({ refuse: () => problem(400, { title: 'Refused.' }) })
+  it('EndStint_LastDayToday_StaysListedWithNoMoreActionsAndFocusesTheSection', async () => {
+    mockRosterApi()
     const { user } = renderGroupPage()
 
-    await user.click(await screen.findByRole('button', { name: 'Max Member left' }))
-    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Save' }))
+    await saveWithDate(user, 'Left: Max Member', /Last day/)
 
-    expect(await screen.findByText('Pick a day on or after they joined.')).toBeInTheDocument()
+    // They are a member until today is over, showing when their time ends; nothing more can change on that stint.
+    expect(await within(await list('Members')).findByText(new RegExp(`last day ${day(startOfChurchDay(today(), TIME_ZONE))}$`))).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Left: Max Member' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Make leader: Max Member' })).not.toBeInTheDocument()
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'People' })).toHaveFocus())
   })
 
-  it('MakeLeader_Staff_MovesThemToLeadersFromTheChosenDay', async () => {
+  it('EndStint_EndedElsewhereMeanwhile_SaysWhatToCheckAndShowsTheList', async () => {
+    const { endStintElsewhere } = mockRosterApi()
+    const { user } = renderGroupPage()
+
+    await user.click(await screen.findByRole('button', { name: 'Left: Max Member' }))
+    endStintElsewhere('a2', '2025-03-01T06:00:00Z')
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Save' }))
+
+    expect(await screen.findByText("Pick a day on or after they joined, and no later than the village's last day.")).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    // The page was refreshed, so it shows their time as already over.
+    expect(await within(await list('Past')).findByText('Max Member')).toBeInTheDocument()
+  })
+
+  it('EndStint_RefusedThenReopened_ShowsNoOldReason', async () => {
+    const { endStintElsewhere } = mockRosterApi({ group: { endsAt: '2099-06-01T05:00:00Z' } })
+    const { user } = renderGroupPage()
+
+    await user.click(await screen.findByRole('button', { name: 'Stepped down: Lena Leader' }))
+    endStintElsewhere('a1', '2099-03-01T06:00:00Z')
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Save' }))
+    expect(await screen.findByText(/Pick a day on or after they joined/)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    await user.click(screen.getByRole('button', { name: 'Left: Max Member' }))
+
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
+    expect(screen.queryByText(/Pick a day on or after they joined/)).not.toBeInTheDocument()
+  })
+
+  it('ChangeRole_MemberMadeALeader_MovesThemToLeadersKeepingTheirTimeAsAMember', async () => {
     const { sent } = mockRosterApi()
     const { user } = renderGroupPage()
 
-    await user.click(await screen.findByRole('button', { name: 'Make Max Member a leader' }))
-    const dialog = await screen.findByRole('dialog', { name: 'Make Max Member a leader' })
-    await user.clear(within(dialog).getByLabelText(/From/))
-    await user.type(within(dialog).getByLabelText(/From/), '2025-04-01')
-    await user.click(within(dialog).getByRole('button', { name: 'Save' }))
+    await saveWithDate(user, 'Make leader: Max Member', /From/, '2025-04-01')
 
     expect(await within(await list('Leaders')).findByText('Max Member')).toBeInTheDocument()
     expect(sent).toEqual([{ path: '/api/church/groups/g1/assignments/a2/role', body: { role: 'Leader', startsAt: startOfChurchDay('2025-04-01', TIME_ZONE) } }])
     // Their time as a member is kept as history.
     expect(within(await list('Past')).getByText('Max Member')).toBeInTheDocument()
+    expect(screen.getByText('Max Member is now a leader.')).toBeInTheDocument()
   })
 
-  it('LeaderSteppedDown_Staff_EndsTheirLeadership', async () => {
+  it('ChangeRole_LeaderMadeAMember_MovesThemToMembers', async () => {
     const { sent } = mockRosterApi()
     const { user } = renderGroupPage()
 
-    await user.click(await screen.findByRole('button', { name: 'Lena Leader stepped down' }))
-    const dialog = await screen.findByRole('dialog', { name: 'Lena Leader stepped down' })
-    await user.clear(within(dialog).getByLabelText(/Last day/))
-    await user.type(within(dialog).getByLabelText(/Last day/), '2025-03-01')
-    await user.click(within(dialog).getByRole('button', { name: 'Save' }))
+    await saveWithDate(user, 'Make member: Lena Leader', /From/, '2025-04-01')
 
-    expect(await within(await list('Past')).findByText('Lena Leader')).toBeInTheDocument()
-    expect(sent[0]?.path).toBe('/api/church/groups/g1/leaders/a1/end')
+    expect(await within(await list('Members')).findByText('Lena Leader')).toBeInTheDocument()
+    expect(sent[0]?.body).toEqual({ role: 'Member', startsAt: startOfChurchDay('2025-04-01', TIME_ZONE) })
+    expect(within(await list('Past')).getByText(/^Leader, /)).toBeInTheDocument()
   })
 
-  it('MemberLeft_LastDayToday_StaysListedWithTheirLastDay', async () => {
-    mockRosterApi()
+  it('RosterDialog_StintStartingLater_DefaultsToAndCannotPrecedeItsStart', async () => {
+    mockRosterApi({ assignments: [lena, { ...max, startsAt: startOfChurchDay('2099-02-01', TIME_ZONE) }] })
     const { user } = renderGroupPage()
 
-    await user.click(await screen.findByRole('button', { name: 'Max Member left' }))
-    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Save' }))
+    await user.click(await screen.findByRole('button', { name: 'Left: Max Member' }))
+    const lastDay = within(await screen.findByRole('dialog')).getByLabelText(/Last day/)
 
-    // They are still a member until today is over, so they stay listed, showing when their time ends.
-    expect(await within(await list('Members')).findByText(new RegExp(`last day ${day(startOfChurchDay(today(), TIME_ZONE))}$`))).toBeInTheDocument()
+    expect(lastDay).toHaveValue('2099-02-01')
+    expect(lastDay).toHaveAttribute('min', '2099-02-01')
+  })
+
+  it('RosterDialog_SlowRefreshAfterSaving_StaysOpenUntilTheListShowsIt', async () => {
+    const { sent, releaseRefresh } = mockRosterApi({ slowRefresh: true })
+    const { user } = renderGroupPage()
+
+    await saveWithDate(user, 'Make leader: Max Member', /From/, '2025-04-01')
+    await waitFor(() => expect(sent).toHaveLength(1))
+
+    // Until the lists show the change, the dialog stays, so focus never goes to a row that is about to move.
+    await expect(screen.findByText('Max Member is now a leader.', {}, { timeout: 500 })).rejects.toThrow()
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    releaseRefresh()
+
+    expect(await within(await list('Leaders')).findByText('Max Member')).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'People' })).toHaveFocus())
   })
 
   it('RosterDialog_Cancelled_ReturnsFocusToTheButtonUsed', async () => {
     mockRosterApi()
     const { user } = renderGroupPage()
 
-    await user.click(await screen.findByRole('button', { name: 'Max Member left' }))
+    await user.click(await screen.findByRole('button', { name: 'Left: Max Member' }))
     await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Cancel' }))
 
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Max Member left' })).toHaveFocus())
-  })
-
-  it('Groups_ListsEachGroupsTypeAndLeaders', async () => {
-    mockApi({
-      'GET /api/auth/user': () => json(signedInUser('Staff')),
-      'GET /api/church/settings': () => json(settings),
-      'GET /api/church/groups': () =>
-        json({
-          items: [
-            {
-              ...village,
-              groupTypeId: 't1',
-              leaders: [
-                { id: 'p-amy', name: 'Amy' },
-                { id: 'p-ben', name: 'Ben Leader' },
-                { id: 'p-cy', name: 'Cy' },
-              ],
-            },
-          ],
-          nextOffset: null,
-        }),
-      'GET /api/church/group-types': () => json({ items: [{ id: 't1', name: 'Young adults', isRetired: false }], nextOffset: null }),
-    })
-
-    renderApp(<Groups />, '/groups')
-
-    expect(await screen.findByText(/Young adults · Led by Amy, Ben Leader and Cy$/)).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Left: Max Member' })).toHaveFocus())
   })
 })
