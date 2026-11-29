@@ -55,6 +55,9 @@ module "backend_container_app" {
 
   env_vars = merge({
     AZURE_CLIENT_ID = azurerm_user_assigned_identity.app_identity.client_id
+    # Wraps the Data Protection key ring (cookies, email codes, stored integration tokens). Versionless so the app
+    # wraps with the latest key version; older versions stay available to unwrap.
+    DataProtection__KeyVaultKeyIdentifier = azurerm_key_vault_key.data_protection.versionless_id
     # Aspire uses ConnectionStrings__<key> naming convention
     ConnectionStrings__Database           = module.sql.connection_string
     APPLICATIONINSIGHTS_CONNECTION_STRING = module.application_insights.application_insights.connection_string
@@ -62,7 +65,68 @@ module "backend_container_app" {
 
   key_vault_secrets = local.planning_center_secrets
 
-  depends_on = [module.sql]
+  depends_on = [module.sql, time_sleep.app_data_protection_key_rbac]
+}
+
+data "azurerm_client_config" "current" {}
+
+# Holds the key that wraps the app's Data Protection key ring. Losing the key makes every protected payload unreadable,
+# so purge protection is on: a deleted vault or key can be recovered for the retention period.
+# Vault names are global DNS names (3-24 characters), and a purge-protected name stays reserved for 90 days after
+# deletion, so the name gets a random suffix instead of the environment.
+resource "random_string" "key_vault_suffix" {
+  length  = 8
+  special = false
+  upper   = false
+}
+
+resource "azurerm_key_vault" "key_vault" {
+  name                       = "sheaf-kv-${random_string.key_vault_suffix.result}"
+  location                   = azurerm_resource_group.resource_group.location
+  resource_group_name        = azurerm_resource_group.resource_group.name
+  tenant_id                  = data.azurerm_client_config.current.tenant_id
+  sku_name                   = "standard"
+  rbac_authorization_enabled = true
+  purge_protection_enabled   = true
+  soft_delete_retention_days = 90
+
+  tags = local.tags
+}
+
+# The deploying principal creates the key.
+resource "azurerm_role_assignment" "deployer_key_vault_crypto_officer" {
+  scope                = azurerm_key_vault.key_vault.id
+  role_definition_name = "Key Vault Crypto Officer"
+  principal_id         = data.azurerm_client_config.current.object_id
+}
+
+resource "azurerm_key_vault_key" "data_protection" {
+  name         = "data-protection"
+  key_vault_id = azurerm_key_vault.key_vault.id
+  key_type     = "RSA"
+  key_size     = 2048
+  key_opts     = ["wrapKey", "unwrapKey"]
+
+  depends_on = [time_sleep.deployer_key_vault_rbac]
+}
+
+# Wrap and unwrap only, on this key only.
+resource "azurerm_role_assignment" "app_data_protection_key" {
+  scope                = azurerm_key_vault_key.data_protection.resource_versionless_id
+  role_definition_name = "Key Vault Crypto Service Encryption User"
+  principal_id         = azurerm_user_assigned_identity.app_identity.principal_id
+}
+
+# Key Vault data-plane role assignments can take minutes to apply; wait before relying on them.
+resource "time_sleep" "deployer_key_vault_rbac" {
+  create_duration = "120s"
+  # Waits again whenever the assignment is replaced.
+  triggers = { role_assignment_id = azurerm_role_assignment.deployer_key_vault_crypto_officer.id }
+}
+
+resource "time_sleep" "app_data_protection_key_rbac" {
+  create_duration = "120s"
+  triggers        = { role_assignment_id = azurerm_role_assignment.app_data_protection_key.id }
 }
 
 module "sql" {
