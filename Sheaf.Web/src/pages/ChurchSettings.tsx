@@ -172,8 +172,10 @@ function GroupTypesSection({ churchId }: { churchId: string }) {
   const state = pagedState(result)
   const [name, setName] = useState('')
   const [editing, setEditing] = useState<string | null>(null)
-  // Set when a change starts or a row closes, read once the change is done or the row has closed.
+  // Where focus should return, and a count of requests that makes the effect below run for each one, whether or not a
+  // render ever showed the change as pending.
   const focusTarget = useRef<FocusTarget | null>(null)
+  const [focusRequests, setFocusRequests] = useState(0)
   const nameField = useRef<HTMLInputElement>(null)
   // Where focus goes when the button it should return to is gone, for example a type that moved to an unloaded page.
   const heading = useRef<HTMLHeadingElement>(null)
@@ -187,6 +189,10 @@ function GroupTypesSection({ churchId }: { churchId: string }) {
   const add = useMutation({
     mutationFn: (typeName: string) => createGroupType(churchId, { name: typeName }),
     onSuccess: async created => {
+      // Shown at once, at the end of the list, so it is there even if the refetch that sorts it fails.
+      queryClient.setQueryData(groupTypesQuery(churchId).queryKey, data =>
+        data && { ...data, pages: data.pages.map((page, index) => (index === data.pages.length - 1 ? { ...page, items: [...page.items, created] } : page)) },
+      )
       await refresh()
       setName('')
       enqueueSnackbar(`${created.name} added.`, { variant: 'success' })
@@ -217,7 +223,10 @@ function GroupTypesSection({ churchId }: { churchId: string }) {
     },
     onSettled: (_, error, { type, isRetired }) => {
       // A failed rename stays open with its reason; anything else goes back to the button that was used.
-      if (!(error && isRetired === undefined)) focusTarget.current = { typeId: type.id, control: isRetired === undefined ? 'rename' : 'toggle' }
+      if (error && isRetired === undefined) return
+
+      focusTarget.current = { typeId: type.id, control: isRetired === undefined ? 'rename' : 'toggle' }
+      setFocusRequests(count => count + 1)
     },
   })
 
@@ -230,7 +239,7 @@ function GroupTypesSection({ churchId }: { churchId: string }) {
 
     focusTarget.current = null
     ;(controls.current.get(`${target.typeId}:${target.control}`) ?? heading.current)?.focus()
-  }, [change.isPending, editing])
+  }, [focusRequests, change.isPending])
 
   const submitAdd = () => {
     const trimmed = name.trim()
@@ -274,8 +283,9 @@ function GroupTypesSection({ churchId }: { churchId: string }) {
           inputRef={nameField}
           size="small"
           error={add.isError}
-          helperText={add.isError ? add.error.message : undefined}
-          // Announced as it appears, since after Enter focus never leaves the field.
+          // Always present, so a reason appearing in it is a change that screen readers announce (after Enter focus
+          // never leaves the field); blank while saving, so the same reason again is a change too.
+          helperText={add.isError ? add.error.message : ' '}
           slotProps={{ htmlInput: { maxLength: MAX_TYPE_NAME }, formHelperText: { role: 'alert' } }}
           sx={{ flex: 1 }}
         />
@@ -317,6 +327,7 @@ function GroupTypesSection({ churchId }: { churchId: string }) {
                     change.reset()
                     setEditing(null)
                     focusTarget.current = { typeId: type.id, control: 'rename' }
+                    setFocusRequests(count => count + 1)
                   }}
                   onSave={newName => startChange({ type, name: newName })}
                   onToggle={() => startChange({ type, name: type.name, isRetired: !type.isRetired })}
@@ -431,7 +442,8 @@ function RenameType({ type, saving, busy, error, onSave, onCancel }: RenameTypeP
         size="small"
         autoFocus
         error={error !== null}
-        helperText={error ?? undefined}
+        // Always present so the reason is announced when it appears, as for adding a type.
+        helperText={error ?? ' '}
         slotProps={{ htmlInput: { maxLength: MAX_TYPE_NAME }, formHelperText: { role: 'alert' } }}
         sx={{ flex: '1 1 200px' }}
       />

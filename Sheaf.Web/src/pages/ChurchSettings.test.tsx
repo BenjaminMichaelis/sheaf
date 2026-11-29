@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import type { components } from '@/api/schema'
 import { churchSettingsQuery } from '@/services/churchQueries'
@@ -36,7 +36,7 @@ interface ApiOptions {
   refuseTypeChange?: () => Response
   /** Answers adding a type instead of saving it, to model a refusal. */
   refuseAdd?: () => Response
-  /** Answers reading the types instead of the stand-in, for example to fail or to hold a refresh after a change. */
+  /** Answers reading the types instead of the stand-in, for example to fail or to hold a refresh after a type is changed or added. */
   readTypes?: (afterChange: boolean, answer: () => Response) => Response | Promise<Response>
   /** Answers reading the settings instead of the stand-in. */
   readSettings?: (answer: () => Response) => Response | Promise<Response>
@@ -96,7 +96,7 @@ function mockSettingsApi({ role = 'Staff', types = [], refuseTypeChange, refuseA
           ? problem(400, { title: INVALID_INPUT })
           : json({ items: [...stored].sort((a, b) => a.name.localeCompare(b.name)), nextOffset: null })
 
-      return readTypes ? readTypes(changes.length > 0, answer) : answer()
+      return readTypes ? readTypes(changes.length + created.length > 0, answer) : answer()
     },
     'POST /api/church/group-types': async request => {
       const body: GroupTypeRequest = await request.json()
@@ -123,6 +123,16 @@ function renderSettings() {
 }
 
 const typesList = () => screen.findByRole('list', { name: 'Village types' })
+
+/** The alert, among those on the page (each field's reason line is one too), that says `text`. */
+const alertWith = (text: string) =>
+  waitFor(() => {
+    const alert = screen.getAllByRole('alert').find(element => element.textContent?.includes(text))
+
+    if (!alert) throw new Error(`No alert says ${text}.`)
+
+    return alert
+  })
 
 /** The list item that shows `name`. */
 const rowOf = (name: string) => {
@@ -239,8 +249,7 @@ describe('ChurchSettings', () => {
     mockSettingsApi({ role: 'Admin', readSettings: answer => (failing ? problem(500, { title: 'Settings unavailable.' }) : answer()) })
     const { user } = renderSettings()
 
-    const alert = await screen.findByRole('alert')
-    expect(alert).toHaveTextContent('Settings unavailable.')
+    const alert = await alertWith('Settings unavailable.')
     failing = false
     await user.click(within(alert).getByRole('button', { name: 'Retry' }))
 
@@ -270,7 +279,7 @@ describe('ChurchSettings', () => {
     await user.click(screen.getByRole('button', { name: 'Add' }))
 
     // Announced as it appears, and kept as the field's description.
-    expect(await screen.findByRole('alert')).toHaveTextContent(INVALID_INPUT)
+    expect(await alertWith(INVALID_INPUT)).toBeInTheDocument()
     expect(name).toHaveAccessibleDescription(INVALID_INPUT)
     expect(name).toHaveValue('Juniors')
     expect(name).toHaveFocus()
@@ -287,6 +296,17 @@ describe('ChurchSettings', () => {
 
     expect(await screen.findByText('Freshmen retired.')).toBeInTheDocument()
     expect(screen.queryByText(INVALID_INPUT)).not.toBeInTheDocument()
+  })
+
+  it('GroupTypes_RefreshFailsAfterAdd_StillListsTheNewType', async () => {
+    mockSettingsApi({ types: [freshmen], readTypes: (afterChange, answer) => (afterChange ? problem(503, { title: 'Unavailable.' }) : answer()) })
+    const { user } = renderSettings()
+
+    await user.type(await screen.findByLabelText('New village type'), 'Juniors')
+    await user.click(screen.getByRole('button', { name: 'Add' }))
+
+    expect(await screen.findByText('Juniors added.')).toBeInTheDocument()
+    expect(within(await typesList()).getByText('Juniors')).toBeInTheDocument()
   })
 
   it('GroupTypes_AddDoubleClicked_CreatesOneType', async () => {
@@ -308,8 +328,7 @@ describe('ChurchSettings', () => {
     mockSettingsApi({ types: [freshmen], readTypes: (_, answer) => (failing ? problem(500, { title: 'Types unavailable.' }) : answer()) })
     const { user } = renderSettings()
 
-    const alert = await screen.findByRole('alert')
-    expect(alert).toHaveTextContent('Types unavailable.')
+    const alert = await alertWith('Types unavailable.')
     failing = false
     await user.click(within(alert).getByRole('button', { name: 'Retry' }))
 
@@ -342,7 +361,8 @@ describe('ChurchSettings', () => {
     await user.type(field, 'Juniors')
     await user.click(screen.getByRole('button', { name: 'Save' }))
 
-    expect(await screen.findByText(INVALID_INPUT)).toBeInTheDocument()
+    // Announced as it appears, and kept as the field's description.
+    expect(await alertWith(INVALID_INPUT)).toBeInTheDocument()
     expect(field).toHaveValue('Juniors')
     expect(field).toHaveAccessibleDescription(INVALID_INPUT)
     await waitFor(() => expect(field).toHaveFocus())
@@ -406,6 +426,32 @@ describe('ChurchSettings', () => {
 
     await waitFor(() => expect(changes).toHaveLength(2))
     expect(changes[1]).toEqual({ id: 't1', body: { name: 'Juniors', isRetired: true } })
+  })
+
+  it('GroupTypes_Retire_ReturnsFocusToTheButtonOnceTheListShowsIt', async () => {
+    let release = () => {}
+    let held = false
+
+    mockSettingsApi({
+      types: [freshmen],
+      readTypes: (afterChange, answer) => {
+        if (!afterChange || held) return answer()
+
+        held = true
+
+        return new Promise<Response>(resolve => (release = () => resolve(answer())))
+      },
+    })
+
+    const { user } = renderSettings()
+
+    await user.click(await screen.findByRole('button', { name: 'Retire Freshmen' }))
+    await waitFor(() => expect(held).toBe(true))
+    // A browser moves focus off a button once it is disabled while saving; jsdom does not, so this does it here.
+    act(() => (document.activeElement instanceof HTMLElement ? document.activeElement.blur() : undefined))
+    release()
+
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Bring back Freshmen' })).toHaveFocus())
   })
 
   it('GroupTypes_RetireThenBringBack_KeepsTheNameAndFocus', async () => {
