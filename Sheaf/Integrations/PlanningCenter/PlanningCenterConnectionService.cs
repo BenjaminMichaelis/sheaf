@@ -175,7 +175,10 @@ public sealed partial class PlanningCenterConnectionService(
     }
 
     private async Task<ChurchActor> RequireActorAsync(CancellationToken ct) =>
-        await currentActor.GetAsync(ct) ?? throw new UnauthorizedAccessException("A church actor is required.");
+        await currentActor.GetAsync(ct)
+            // Endpoints resolve this actor through their ManageIntegrations permission, and the OAuth callback checks
+            // that the starting membership is the current one before completing.
+            ?? throw new InvalidOperationException("A church actor is required.");
 
     /// <summary>
     /// Revokes a grant that was not saved, unless the church's stored row holds the same refresh token: Planning Center

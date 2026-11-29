@@ -12,6 +12,10 @@ terraform {
       source  = "hashicorp/random"
       version = "3.9.1"
     }
+    time = {
+      source  = "hashicorp/time"
+      version = "0.13.1"
+    }
   }
 
   backend "azurerm" {

@@ -21,7 +21,8 @@ internal sealed class AccountEmails(
     {
         const string purpose = UserManager<ApplicationUser>.ConfirmEmailTokenPurpose;
         string key = passwordProven ? $"confirm-signin:{user.Id}" : $"confirm:{user.Id}";
-        if (await TryStartAsync(user, key, purpose, passwordProven) && await codes.TryGenerateAsync(purpose, users, user) is { } code)
+        if (await TryStartAsync(user, key, purpose, passwordProven)
+            && await codes.TryGenerateAsync(purpose, users, user, passwordProven) is { } code)
         {
             await outbox.EnqueueAsync(new EmailMessage(EmailOf(user), "Your Sheaf verification code",
                 $"Your Sheaf verification code is {code}\n\n{Expiry}\n\n{Ignore}"));
@@ -49,7 +50,10 @@ internal sealed class AccountEmails(
         }
     }
 
-    /// <summary>Sends a code to the new address, or, if another account already uses it, a notice instead.</summary>
+    /// <summary>
+    /// Sends a code to the new address, or, if another account already uses it, a notice instead. The caller is signed
+    /// in and has just proven the password, so the code is password-proven.
+    /// </summary>
     public async Task SendChangeEmailCodeAsync(ApplicationUser user, string newEmail, bool addressInUse)
     {
         // Keyed by address too, so fixing a typo in the new address isn't held back by the cooldown.
@@ -66,7 +70,8 @@ internal sealed class AccountEmails(
         }
 
         string purpose = ChangeEmailPurpose(users, newEmail);
-        if (await TryStartAsync(user, key, purpose) && await codes.TryGenerateAsync(purpose, users, user) is { } code)
+        if (await TryStartAsync(user, key, purpose, passwordProven: true)
+            && await codes.TryGenerateAsync(purpose, users, user, passwordProven: true) is { } code)
         {
             await outbox.EnqueueAsync(new EmailMessage(newEmail, "Confirm your new Sheaf email address",
                 $"Your Sheaf verification code is {code}\n\nEnter it to use this address to sign in. {Expiry}\n\n{Ignore}"));

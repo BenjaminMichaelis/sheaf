@@ -21,7 +21,12 @@ namespace Sheaf.Core.Authentication;
 /// count. At most <see cref="MaxIssuedPerDay"/> codes per purpose per day may be sent on request of someone who hasn't
 /// proven anything, and at most <see cref="MaxIssuedPerDayWithPassword"/> in all (<see cref="CanIssueAsync"/>), so
 /// guesses are bounded per day even for someone who knows the password, and each batch goes to the owner's inbox.
-/// Wrong codes don't count toward sign-in lockout, so guessing can't lock someone out.
+/// Wrong codes are also counted per account across every purpose and code, since issuing a new code must not reset
+/// the count (NIST SP 800-63-4 §3.1.3.2): after <see cref="MaxConsecutiveFailures"/> in a row the account gets and
+/// accepts no codes until <see cref="FailureCoolOff"/> after the last one, and a right code ends the run. Codes sent
+/// because the password was proven are exempt, so that guessing can't keep the owner from verifying; guesses at them
+/// are bounded by their own <see cref="MaxFailures"/> and by how often the owner asks for one.
+/// Wrong codes don't count toward sign-in lockout, so guessing can't keep the owner from signing in with the password.
 /// A code is also tied to the account's email and security stamp when it was sent: changing either voids it.
 /// </para>
 /// <para>
@@ -43,18 +48,29 @@ public sealed class EmailCodeTokenProvider(TimeProvider time, IDataProtectionPro
     public const int MaxFailures = 5;
     public const int MaxIssuedPerDay = 10;
     public const int MaxIssuedPerDayWithPassword = 20;
+    /// <summary>Wrong codes in a row, across all purposes and codes, after which the account cools off.</summary>
+    public const int MaxConsecutiveFailures = 20;
+    /// <summary>How long after its last wrong code a cooling-off account neither gets nor accepts codes.</summary>
+    public static readonly TimeSpan FailureCoolOff = TimeSpan.FromDays(1);
     private static readonly TimeSpan IssueWindow = TimeSpan.FromDays(1);
+    private const string FailuresName = "Failures";
     private const string ChangeEmailPrefix = "ChangeEmail:";
     private readonly IDataProtector _protector = dataProtection.CreateProtector("Sheaf.Authentication.EmailCode");
 
     /// <summary>
     /// Whether another code may be sent for <paramref name="purpose"/> today. <paramref name="passwordProven"/> is for a
     /// request that proved the account's password, which may send more, so someone who used up the anonymous allowance
-    /// can't keep the owner from verifying; the total is still capped.
+    /// can't keep the owner from verifying; the total is still capped. For the same reason the account-wide cool-off
+    /// doesn't stop it.
     /// </summary>
     public async Task<bool> CanIssueAsync(
         UserManager<ApplicationUser> manager, ApplicationUser user, string purpose, bool passwordProven = false)
     {
+        if (!passwordProven && CoolingOff(await LoadFailuresAsync(manager, user)))
+        {
+            return false;
+        }
+
         CodeState? state = await LoadAsync(manager, user, purpose);
         int limit = passwordProven ? MaxIssuedPerDayWithPassword : MaxIssuedPerDay;
         return state is null || time.GetUtcNow() - state.WindowStart >= IssueWindow || state.Issued < limit;
@@ -63,8 +79,12 @@ public sealed class EmailCodeTokenProvider(TimeProvider time, IDataProtectionPro
     /// <summary>
     /// Creates and stores a new code, replacing any outstanding one for the purpose. Returns null when a concurrent
     /// update to the account stopped it being saved; nothing was issued then, and asking again works.
+    /// <paramref name="passwordProven"/> marks a code sent because the account's password was proven: it only reaches
+    /// the owner's inbox on the owner's request, so the account-wide cool-off doesn't apply to it (its own
+    /// <see cref="MaxFailures"/> still does).
     /// </summary>
-    public async Task<string?> TryGenerateAsync(string purpose, UserManager<ApplicationUser> manager, ApplicationUser user)
+    public async Task<string?> TryGenerateAsync(
+        string purpose, UserManager<ApplicationUser> manager, ApplicationUser user, bool passwordProven = false)
     {
         DateTimeOffset now = time.GetUtcNow();
         CodeState? previous = await LoadAsync(manager, user, purpose);
@@ -73,7 +93,8 @@ public sealed class EmailCodeTokenProvider(TimeProvider time, IDataProtectionPro
             : (previous.WindowStart, previous.Issued);
 
         string code = RandomNumberGenerator.GetInt32(0, 1_000_000).ToString("D6", System.Globalization.CultureInfo.InvariantCulture);
-        CodeState state = new(_protector.Protect(Convert.ToBase64String(Hash(purpose, user, code))), now + Lifetime, 0, issued + 1, windowStart);
+        CodeState state = new(_protector.Protect(Convert.ToBase64String(Hash(purpose, user, code))), now + Lifetime, 0, issued + 1,
+            windowStart, passwordProven);
         return (await SaveAsync(manager, user, purpose, state)).Succeeded ? code : null;
     }
 
@@ -87,13 +108,30 @@ public sealed class EmailCodeTokenProvider(TimeProvider time, IDataProtectionPro
     {
         token = string.Concat(token.Where(c => !char.IsWhiteSpace(c)));
         CodeState? state = await LoadAsync(manager, user, purpose);
-        if (state?.Code is null || time.GetUtcNow() >= state.ExpiresAt || state.Failures >= MaxFailures)
+        DateTimeOffset now = time.GetUtcNow();
+        if (state?.Code is null || now >= state.ExpiresAt || state.Failures >= MaxFailures)
         {
             return false;
         }
 
-        // Count the guess before comparing. A request whose count didn't save (another guess saved first) is
-        // rejected without being compared, so every comparison is counted.
+        // Count the guess before comparing, for the account and for the code. A request whose count didn't save
+        // (another guess saved first) is rejected without being compared, so every comparison is counted. A
+        // password-proven code is outside the account-wide count, so guessing at other codes can't block the owner's.
+        FailureState? failures = await LoadFailuresAsync(manager, user);
+        if (!state.PasswordProven)
+        {
+            if (CoolingOff(failures))
+            {
+                return false;
+            }
+
+            int consecutive = failures is null || now - failures.LastFailureAt >= FailureCoolOff ? 0 : failures.Count;
+            if (!(await SaveFailuresAsync(manager, user, failures = new FailureState(consecutive + 1, now))).Succeeded)
+            {
+                return false;
+            }
+        }
+
         CodeState counted = state with { Failures = state.Failures + 1 };
         if (!(await SaveAsync(manager, user, purpose, counted)).Succeeded)
         {
@@ -110,8 +148,27 @@ public sealed class EmailCodeTokenProvider(TimeProvider time, IDataProtectionPro
         }
 
         // Single use. If a concurrent request saved first, this save fails and only that request succeeds.
-        return (await SaveAsync(manager, user, purpose, counted with { Code = null, Failures = state.Failures })).Succeeded;
+        if (!(await SaveAsync(manager, user, purpose, counted with { Code = null, Failures = state.Failures })).Succeeded)
+        {
+            return false;
+        }
+
+        // A right code ends the run of wrong ones. If this save loses a race the count stays, which only errs strict.
+        if (failures is not null)
+        {
+            await manager.RemoveAuthenticationTokenAsync(user, ProviderName, FailuresName);
+        }
+        return true;
     }
+
+    /// <summary>
+    /// Whether the account is cooling off: <see cref="MaxConsecutiveFailures"/> wrong codes in a row, the last less than
+    /// <see cref="FailureCoolOff"/> ago.
+    /// </summary>
+    private bool CoolingOff(FailureState? failures) =>
+        failures is not null
+        && failures.Count >= MaxConsecutiveFailures
+        && time.GetUtcNow() - failures.LastFailureAt < FailureCoolOff;
 
     public Task<bool> CanGenerateTwoFactorTokenAsync(UserManager<ApplicationUser> manager, ApplicationUser user) =>
         Task.FromResult(false);
@@ -151,9 +208,22 @@ public sealed class EmailCodeTokenProvider(TimeProvider time, IDataProtectionPro
     private static Task<IdentityResult> SaveAsync(UserManager<ApplicationUser> manager, ApplicationUser user, string purpose, CodeState state) =>
         manager.SetAuthenticationTokenAsync(user, ProviderName, StorageName(purpose), JsonSerializer.Serialize(state));
 
+    private static async Task<FailureState?> LoadFailuresAsync(UserManager<ApplicationUser> manager, ApplicationUser user)
+    {
+        string? value = await manager.GetAuthenticationTokenAsync(user, ProviderName, FailuresName);
+        return value is null ? null : JsonSerializer.Deserialize<FailureState>(value);
+    }
+
+    private static Task<IdentityResult> SaveFailuresAsync(UserManager<ApplicationUser> manager, ApplicationUser user, FailureState state) =>
+        manager.SetAuthenticationTokenAsync(user, ProviderName, FailuresName, JsonSerializer.Serialize(state));
+
+    /// <summary>The account's run of wrong codes across every purpose, which issuing a new code does not reset.</summary>
+    private sealed record FailureState(int Count, DateTimeOffset LastFailureAt);
+
     /// <summary>
     /// What is stored for one purpose. <see cref="Code"/> is the code's hash under Data Protection, or null when no code
-    /// is outstanding.
+    /// is outstanding. <see cref="PasswordProven"/> is false for state stored before it existed.
     /// </summary>
-    private sealed record CodeState(string? Code, DateTimeOffset ExpiresAt, int Failures, int Issued, DateTimeOffset WindowStart);
+    private sealed record CodeState(
+        string? Code, DateTimeOffset ExpiresAt, int Failures, int Issued, DateTimeOffset WindowStart, bool PasswordProven = false);
 }
