@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { churchDateOf, formatChurchDate, formatDate } from './dates'
+import { churchDateOf, formatChurchDate, formatDate, nextDate, startOfChurchDay } from './dates'
 
 describe('formatChurchDate', () => {
   it('formatChurchDate_InstantAfterMidnightInChurchZone_ShowsChurchCalendarDate', () => {
@@ -25,5 +25,30 @@ describe('churchDateOf', () => {
 describe('formatDate', () => {
   it('formatDate_CalendarDate_ShowsThatDateWhateverTheBrowserZone', () => {
     expect(formatDate('2026-03-01')).toBe(new Date(Date.UTC(2026, 2, 1, 12)).toLocaleDateString(undefined, { dateStyle: 'medium', timeZone: 'UTC' }))
+  })
+})
+
+describe('startOfChurchDay', () => {
+  it.each([
+    // Chicago is UTC-6 in winter and UTC-5 in summer; Auckland is ahead of UTC, so its day starts the evening before.
+    ['2026-01-15', 'America/Chicago', '2026-01-15T06:00:00.000Z'],
+    ['2026-07-15', 'America/Chicago', '2026-07-15T05:00:00.000Z'],
+    ['2026-07-15', 'Pacific/Auckland', '2026-07-14T12:00:00.000Z'],
+    // Clocks change during these days (spring forward, fall back) but each still starts at its own midnight.
+    ['2026-03-08', 'America/Chicago', '2026-03-08T06:00:00.000Z'],
+    ['2026-11-01', 'America/Chicago', '2026-11-01T05:00:00.000Z'],
+  ])('startOfChurchDay_%s_In%s_IsMidnightThere', (date, zone, instant) => {
+    expect(startOfChurchDay(date, zone)).toBe(instant)
+    expect(churchDateOf(instant, zone)).toBe(date)
+  })
+})
+
+describe('nextDate', () => {
+  it.each([
+    ['2026-02-28', '2026-03-01'],
+    ['2028-02-28', '2028-02-29'],
+    ['2026-12-31', '2027-01-01'],
+  ])('nextDate_%s_Is%s', (date, next) => {
+    expect(nextDate(date)).toBe(next)
   })
 })

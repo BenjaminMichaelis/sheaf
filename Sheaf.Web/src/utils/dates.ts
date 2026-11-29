@@ -14,6 +14,54 @@ export function churchDateOf(instant: Date | string, timeZoneId: string): string
   return new Date(instant).toLocaleDateString('en-CA', { timeZone: timeZoneId })
 }
 
+/** The year, month and day of a calendar date (YYYY-MM-DD). */
+function partsOf(date: string) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date)
+
+  if (!match) throw new Error(`Not a calendar date: ${date}`)
+
+  return { year: Number(match[1]), month: Number(match[2]), day: Number(match[3]) }
+}
+
+/** How far ahead of UTC the zone's wall clock is at `instant`, in milliseconds. */
+function zoneOffset(instant: number, timeZoneId: string) {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: timeZoneId,
+    hourCycle: 'h23',
+    year: 'numeric',
+    month: 'numeric',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: 'numeric',
+    second: 'numeric',
+  }).formatToParts(new Date(instant))
+
+  const part = (type: Intl.DateTimeFormatPartTypes) => Number(parts.find(p => p.type === type)?.value ?? 0)
+  const wallClock = Date.UTC(part('year'), part('month') - 1, part('day'), part('hour'), part('minute'), part('second'))
+
+  return wallClock - (instant - (instant % 1000))
+}
+
+/**
+ * The instant a church calendar date (YYYY-MM-DD) begins in the church's zone, as an ISO string: the inverse of
+ * churchDateOf. The zone's offset is read at the guess and again at the corrected instant, so a day on which the
+ * clocks change still starts at its own midnight.
+ */
+export function startOfChurchDay(date: string, timeZoneId: string): string {
+  const { year, month, day } = partsOf(date)
+  const midnightUtc = Date.UTC(year, month - 1, day)
+  const first = midnightUtc - zoneOffset(midnightUtc, timeZoneId)
+
+  return new Date(midnightUtc - zoneOffset(first, timeZoneId)).toISOString()
+}
+
+/** The calendar date after `date` (both YYYY-MM-DD). */
+export function nextDate(date: string): string {
+  const { year, month, day } = partsOf(date)
+
+  return new Date(Date.UTC(year, month - 1, day + 1)).toISOString().slice(0, 10)
+}
+
 /**
  * Formats a calendar date (YYYY-MM-DD, such as a meeting date). It has no time or zone, so it is formatted as that
  * date in UTC, which never shifts it to the day before or after.
