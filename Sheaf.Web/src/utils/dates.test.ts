@@ -43,10 +43,20 @@ describe('startOfChurchDay', () => {
     // Santiago and Havana skip midnight on these days, so they begin when the clocks jump (as ChurchCalendarTests expects).
     ['2026-09-06', 'America/Santiago', '2026-09-06T04:00:00.000Z'],
     ['2026-03-08', 'America/Havana', '2026-03-08T05:00:00.000Z'],
+    // Amman fell back from 01:00 to midnight, so midnight happened twice; the day began at the first one.
+    ['2021-10-29', 'Asia/Amman', '2021-10-28T21:00:00.000Z'],
   ])('startOfChurchDay_%s_In%s_IsTheFirstInstantOfThatDate', (date, zone, instant) => {
     expect(startOfChurchDay(date, zone)).toBe(instant)
     expect(churchDateOf(instant, zone)).toBe(date)
     expect(churchDateOf(new Date(Date.parse(instant) - 1), zone)).not.toBe(date)
+  })
+})
+
+describe('startOfChurchDay for a skipped date', () => {
+  it('startOfChurchDay_DateTheZoneSkipped_IsTheStartOfTheNextDate', () => {
+    // Samoa moved across the date line, going from December 29 straight to December 31, 2011.
+    expect(startOfChurchDay('2011-12-30', 'Pacific/Apia')).toBe(startOfChurchDay('2011-12-31', 'Pacific/Apia'))
+    expect(churchDateOf(startOfChurchDay('2011-12-30', 'Pacific/Apia'), 'Pacific/Apia')).toBe('2011-12-31')
   })
 })
 

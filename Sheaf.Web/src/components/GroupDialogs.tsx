@@ -66,7 +66,8 @@ export function GroupFormDialog({ open, churchId, timeZoneId, groupWord, group, 
 }
 
 function GroupForm({ churchId, timeZoneId, groupWord, group, saving, error, notice, onSave, onClose }: Omit<GroupFormDialogProps, 'open'>) {
-  const types = pagedState(useInfiniteQuery(groupTypesQuery(churchId))).items
+  const typesState = pagedState(useInfiniteQuery(groupTypesQuery(churchId)))
+  const types = typesState.items
   const startDay = group ? churchDateOf(group.startsAt, timeZoneId) : churchDateOf(new Date(), timeZoneId)
   const [name, setName] = useState(group?.name ?? '')
   const [startDate, setStartDate] = useState(startDay)
@@ -113,7 +114,12 @@ function GroupForm({ churchId, timeZoneId, groupWord, group, saving, error, noti
             slotProps={{ inputLabel: { shrink: true } }}
           />
           {/* Until the types load, the chosen one is kept but not shown, since there is no option for it yet. */}
-          <TextField select label="Type" value={offered.some(type => type.id === typeId) ? typeId : ''} onChange={event => setTypeId(event.target.value)} disabled={saving}>
+          <TextField select label="Type" value={offered.some(type => type.id === typeId) ? typeId : ''}
+            onChange={event => setTypeId(event.target.value)}
+            disabled={saving}
+            // Saving still keeps the type it has, so a failed load only means it can't be changed now.
+            helperText={typesState.firstPageError ? `Types couldn't be loaded: ${typesState.firstPageError}` : undefined}
+          >
             <MenuItem value="">No type</MenuItem>
             {offered.map(type => (
               <MenuItem key={type.id} value={type.id}>

@@ -89,8 +89,7 @@ function GroupPage({ churchId, groupId }: { churchId: string; groupId: string })
             Take attendance
           </Button>
         )}
-        {/* The API refuses changes to a group once it has an end, so they are offered only before. */}
-        {can('manageGroups') && timeZoneId !== null && endsAt === null && (
+        {can('manageGroups') && timeZoneId !== null && (
           <ManageGroup churchId={churchId} group={group.data} timeZoneId={timeZoneId} onEnded={() => (endedHere.current = true)} />
         )}
       </Stack>
@@ -157,11 +156,10 @@ function ManageGroup({ churchId, group, timeZoneId, onEnded }: ManageGroupProps)
     enqueueSnackbar(message, { variant: 'success' })
   }
 
-  // Losing access or the group means the page is out of date, so it is refreshed to show that.
+  // A group that is gone, or out of reach now, is cleared from the page, which then says so. (Losing a role is told by
+  // the dialog's own message, since the role doesn't come from the group.)
   const refused = (error: Error) => {
-    if (error instanceof ApiError && (error.status === 403 || error.status === 404)) {
-      void queryClient.invalidateQueries({ queryKey: groupQuery(churchId, group.id).queryKey })
-    }
+    if (error instanceof ApiError && error.status === 404) void queryClient.resetQueries({ queryKey: groupQuery(churchId, group.id).queryKey })
   }
 
   const edit = useMutation({
@@ -225,12 +223,18 @@ function ManageGroup({ churchId, group, timeZoneId, onEnded }: ManageGroupProps)
 
   return (
     <>
-      <Button variant="outlined" onClick={() => setEditing(group)}>
-        Edit
-      </Button>
-      <Button color="error" onClick={() => setEnding(group)}>
-        End {word}
-      </Button>
+      {/* The API refuses changes to a group once it has an end, even one still to come, so they are offered only before.
+          The dialogs stay mounted, so one left open when someone else ends the group says why its save is refused. */}
+      {group.endsAt === null && (
+        <>
+          <Button variant="outlined" onClick={() => setEditing(group)}>
+            Edit
+          </Button>
+          <Button color="error" onClick={() => setEnding(group)}>
+            End {word}
+          </Button>
+        </>
+      )}
 
       <GroupFormDialog
         open={editing !== null}

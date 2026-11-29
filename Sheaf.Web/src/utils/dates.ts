@@ -23,6 +23,10 @@ function partsOf(date: string) {
   return { year: Number(match[1]), month: Number(match[2]), day: Number(match[3]) }
 }
 
+const HOUR_MS = 60 * 60 * 1000
+
+const DAY_MS = 24 * HOUR_MS
+
 /** How far ahead of UTC the zone's wall clock is at `instant`, in milliseconds. */
 function zoneOffset(instant: number, timeZoneId: string) {
   const parts = new Intl.DateTimeFormat('en-US', {
@@ -44,26 +48,33 @@ function zoneOffset(instant: number, timeZoneId: string) {
 
 /**
  * The instant a church calendar date (YYYY-MM-DD) begins in the church's zone, as an ISO string: the inverse of
- * churchDateOf, and the same instant as the API's ChurchCalendar.StartOf. Midnight there is found from the zone's
- * offset, read twice for days on which the clocks change. Where the clocks skip midnight (as in Santiago), the day
- * begins when they jump, the first instant on that date.
+ * churchDateOf, and the same instant as the API's ChurchCalendar.StartOf. Midnight is tried at the offset in force
+ * before the day and at the one after it, and the earlier one that exists is the start: where midnight happens twice
+ * that is its first occurrence. Where midnight doesn't happen at all (the clocks skip it, or even the whole date), the
+ * day begins with its first instant, or the next date's if it has none.
  */
 export function startOfChurchDay(date: string, timeZoneId: string): string {
   const { year, month, day } = partsOf(date)
   const midnightUtc = Date.UTC(year, month - 1, day)
-  const first = midnightUtc - zoneOffset(midnightUtc, timeZoneId)
-  const midnight = midnightUtc - zoneOffset(first, timeZoneId)
 
-  if (churchDateOf(new Date(midnight), timeZoneId) === date) return new Date(midnight).toISOString()
+  const midnights = [zoneOffset(midnightUtc - DAY_MS, timeZoneId), zoneOffset(midnightUtc + DAY_MS, timeZoneId)].flatMap(offset => {
+    const instant = midnightUtc - offset
 
-  // Midnight doesn't exist that day, so this is still the day before; the jump comes within a few hours.
-  let before = midnight
-  let after = midnight + 6 * 60 * 60 * 1000
+    // A midnight exists at an offset only if that offset is the one in force then.
+    return zoneOffset(instant, timeZoneId) === offset && churchDateOf(new Date(instant), timeZoneId) === date ? [instant] : []
+  })
+
+  if (midnights.length > 0) return new Date(Math.min(...midnights)).toISOString()
+
+  // No midnight that day: the first instant whose date is this one or later (dates in YYYY-MM-DD sort as strings).
+  // Offsets are within 14 hours of UTC, so it lies within 15 hours of UTC midnight.
+  let before = midnightUtc - 15 * HOUR_MS
+  let after = midnightUtc + 15 * HOUR_MS
 
   while (after - before > 1) {
     const middle = Math.floor((before + after) / 2)
 
-    if (churchDateOf(new Date(middle), timeZoneId) === date) after = middle
+    if (churchDateOf(new Date(middle), timeZoneId) >= date) after = middle
     else before = middle
   }
 
