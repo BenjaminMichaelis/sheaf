@@ -3,7 +3,7 @@ import { useInfiniteQuery } from '@tanstack/react-query'
 import MenuItem from '@mui/material/MenuItem'
 import TextField from '@mui/material/TextField'
 import type { components } from '@/api/schema'
-import { FormDialog, FormDialogBody } from '@/components/FormDialog'
+import { FormDialog, FormDialogBody, useFormDialogSaving } from '@/components/FormDialog'
 import { groupTypesQuery } from '@/services/churchQueries'
 import { churchDateOf, nextDate, startOfChurchDay } from '@/utils/dates'
 import { pagedState } from '@/utils/paging'
@@ -50,7 +50,6 @@ export function GroupFormDialog({ open, churchId, timeZoneId, groupWord, group, 
         timeZoneId={timeZoneId}
         groupWord={groupWord}
         group={group}
-        saving={saving}
         error={error}
         notice={notice}
         onSave={onSave}
@@ -59,7 +58,8 @@ export function GroupFormDialog({ open, churchId, timeZoneId, groupWord, group, 
   )
 }
 
-function GroupForm({ churchId, timeZoneId, groupWord, group, saving, error, notice, onSave }: Omit<GroupFormDialogProps, 'open' | 'onClose' | 'restoreFocus' | 'onClosed'>) {
+function GroupForm({ churchId, timeZoneId, groupWord, group, error, notice, onSave }: Omit<GroupFormDialogProps, 'open' | 'saving' | 'onClose' | 'restoreFocus' | 'onClosed'>) {
+  const saving = useFormDialogSaving()
   const typesState = pagedState(useInfiniteQuery(groupTypesQuery(churchId)))
   const types = typesState.items
   const startDay = group ? churchDateOf(group.startsAt, timeZoneId) : churchDateOf(new Date(), timeZoneId)
@@ -156,12 +156,13 @@ export function EndGroupDialog({ open, timeZoneId, groupWord, group, saving, err
       restoreFocus={restoreFocus}
       onClosed={onClosed}
     >
-      <EndGroupForm key={group.version} timeZoneId={timeZoneId} groupWord={groupWord} group={group} saving={saving} error={error} notice={notice} onEnd={onEnd} />
+      <EndGroupForm key={group.version} timeZoneId={timeZoneId} groupWord={groupWord} group={group} error={error} notice={notice} onEnd={onEnd} />
     </FormDialog>
   )
 }
 
-function EndGroupForm({ timeZoneId, groupWord, group, saving, error, notice, onEnd }: Omit<EndGroupDialogProps, 'open' | 'onClose' | 'restoreFocus' | 'onClosed'>) {
+function EndGroupForm({ timeZoneId, groupWord, group, error, notice, onEnd }: Omit<EndGroupDialogProps, 'open' | 'saving' | 'onClose' | 'restoreFocus' | 'onClosed'>) {
+  const saving = useFormDialogSaving()
   const firstDay = churchDateOf(group.startsAt, timeZoneId)
   const today = churchDateOf(new Date(), timeZoneId)
   const [lastDay, setLastDay] = useState(today < firstDay ? firstDay : today)

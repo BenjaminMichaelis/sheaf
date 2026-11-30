@@ -495,6 +495,23 @@ describe('GroupRoster', () => {
     expect(sent).toHaveLength(1)
   })
 
+  it('AddPerson_EscapeWhileSaving_StaysOpenUntilSaved', async () => {
+    const { sent, releaseRefresh } = mockRosterApi({ slowRefresh: true })
+    const { user } = renderGroupPage()
+
+    await pickZoe(user)
+    const dialog = await screen.findByRole('dialog', { name: 'Add Zoe Visitor' })
+    await user.click(within(dialog).getByRole('button', { name: 'Add' }))
+    await waitFor(() => expect(sent).toHaveLength(1))
+    await user.keyboard('{Escape}')
+
+    expect(screen.getByRole('dialog', { name: 'Add Zoe Visitor' })).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeDisabled()
+    expect(within(dialog).getByLabelText(/Joined/)).toBeDisabled()
+    releaseRefresh()
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  })
+
   it.each([
     ['member', 'Left: Max Member', '/api/church/groups/g1/members/a2/end', 'Max Member'],
     ['leader', 'Stepped down: Lena Leader', '/api/church/groups/g1/leaders/a1/end', 'Lena Leader'],

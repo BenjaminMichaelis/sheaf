@@ -12,27 +12,38 @@ function setup() {
   const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>
 
   const { result } = renderHook(
-    () =>
-      useSingleMutate(
-        useMutation({
-          mutationFn: (value: string) =>
-            new Promise<void>((resolve, reject) => {
-              sent.push(value)
-              settle.push({ succeed: resolve, fail: () => reject(new Error('Refused.')) })
-            }),
-        }),
-      ),
+    () => {
+      const mutation = useMutation({
+        mutationFn: (value: string) =>
+          new Promise<void>((resolve, reject) => {
+            sent.push(value)
+            settle.push({ succeed: resolve, fail: () => reject(new Error('Refused.')) })
+          }),
+      })
+
+      return { send: useSingleMutate(mutation), reset: mutation.reset }
+    },
     { wrapper },
   )
 
   // Both calls happen in one tick, as two quick clicks do, before a render could report the first as pending.
   const sendTwice = (first: string, second: string) =>
     act(() => {
-      result.current(first)
-      result.current(second)
+      result.current.send(first)
+      result.current.send(second)
     })
 
-  return { send: (value: string) => act(() => result.current(value)), sendTwice, sent, settle }
+  const settleFirst = async (outcome: 'succeed' | 'fail') => {
+    await waitFor(() => expect(settle).toHaveLength(1))
+
+    const [first] = settle
+
+    if (first === undefined) expect.unreachable('The first call never started.')
+
+    await act(async () => first[outcome]())
+  }
+
+  return { send: (value: string) => act(() => result.current.send(value)), sendTwice, reset: () => act(() => result.current.reset()), settleFirst, sent }
 }
 
 describe('useSingleMutate', () => {
@@ -48,15 +59,21 @@ describe('useSingleMutate', () => {
     ['Succeeded', 'succeed'],
     ['Failed', 'fail'],
   ] as const)('UseSingleMutate_CalledAfterTheFirst%s_SendsAgain', async (_, outcome) => {
-    const { send, sent, settle } = setup()
+    const { send, settleFirst, sent } = setup()
     await send('first')
-    await waitFor(() => expect(sent).toEqual(['first']))
 
-    const [first] = settle
+    await settleFirst(outcome)
+    await send('again')
 
-    if (first === undefined) expect.unreachable('The first call never started.')
+    await waitFor(() => expect(sent).toEqual(['first', 'again']))
+  })
 
-    await act(async () => first[outcome]())
+  it('UseSingleMutate_ResetWhileTheFirstRuns_SendsAgainOnceItSettles', async () => {
+    const { send, reset, settleFirst, sent } = setup()
+    await send('first')
+
+    await reset()
+    await settleFirst('succeed')
     await send('again')
 
     await waitFor(() => expect(sent).toEqual(['first', 'again']))

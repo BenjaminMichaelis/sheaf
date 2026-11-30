@@ -74,14 +74,24 @@ interface FormDialogBodyProps {
   onSubmit: () => void
 }
 
+function useFormDialog() {
+  const dialog = use(FormDialogContext)
+
+  if (dialog === null) throw new Error('This must be inside a FormDialog.')
+
+  return dialog
+}
+
+/** Whether the enclosing {@link FormDialog} is saving, so a form can disable its fields meanwhile. */
+// eslint-disable-next-line react-refresh/only-export-components
+export function useFormDialogSaving() {
+  return useFormDialog().saving
+}
+
 /** The title, form, and Cancel and submit buttons of a {@link FormDialog}. */
 export function FormDialogBody({ title, children, submitLabel, submitColor, canSubmit = true, notice, error, onSubmit }: FormDialogBodyProps) {
-  const dialog = use(FormDialogContext)
+  const { saving, onClose, description, descriptionId } = useFormDialog()
   const formId = useId()
-
-  if (dialog === null) throw new Error('FormDialogBody must be inside a FormDialog.')
-
-  const { saving, onClose, description, descriptionId } = dialog
 
   return (
     <>

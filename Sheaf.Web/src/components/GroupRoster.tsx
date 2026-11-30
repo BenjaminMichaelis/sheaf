@@ -14,7 +14,7 @@ import TextField from '@mui/material/TextField'
 import Typography from '@mui/material/Typography'
 import type { components } from '@/api/schema'
 import { RetryButton } from '@/components/Feedback'
-import { FormDialog, FormDialogBody } from '@/components/FormDialog'
+import { FormDialog, FormDialogBody, useFormDialogSaving } from '@/components/FormDialog'
 import PagedListFooter from '@/components/PagedList'
 import PersonSearch from '@/components/PersonSearch'
 import { useSingleMutate } from '@/hooks/useSingleMutate'
@@ -352,7 +352,6 @@ function RosterDialog({ churchId, group, timeZoneId, word, manageLeaders, stints
           timeZoneId={timeZoneId}
           word={word}
           manageLeaders={manageLeaders}
-          saving={save.isPending}
           error={save.error ? reasonFor(save.error, action, group, word, manageLeaders, stints, timeZoneId) : null}
           onSave={(date, role) => send({ next: action, date, role })}
         />
@@ -367,12 +366,12 @@ interface RosterFormProps {
   timeZoneId: string
   word: string
   manageLeaders: boolean
-  saving: boolean
   error: string | null
   onSave: (date: string, role: GroupRole) => void
 }
 
-function RosterForm({ action, group, timeZoneId, word, manageLeaders, saving, error, onSave }: RosterFormProps) {
+function RosterForm({ action, group, timeZoneId, word, manageLeaders, error, onSave }: RosterFormProps) {
+  const saving = useFormDialogSaving()
   const today = churchDateOf(new Date(), timeZoneId)
   const groupStart = churchDateOf(group.startsAt, timeZoneId)
   const assignmentStart = action.kind === 'add' ? groupStart : churchDateOf(action.assignment.startsAt, timeZoneId)
