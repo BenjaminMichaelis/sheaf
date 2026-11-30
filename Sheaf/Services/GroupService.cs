@@ -62,10 +62,14 @@ public sealed class GroupService(ApplicationDbContext db, TrackerScope scope) : 
     public async Task<PagedResponse<GroupListItemResponse>> GetGroupsAsync(PageRequest page, CancellationToken ct)
     {
         var actor = await scope.ActorAsync(ct);
-        var groups = await scope.Groups(actor, GroupPermission.View).OrderBy(g => g.Name).ThenBy(g => g.Id).PageAsync(page, ct);
+        // A left join keeps groups with no type, and reads each group's type name in the same query as the group.
+        var groups = await scope.Groups(actor, GroupPermission.View)
+            .LeftJoin(db.GroupTypes, g => g.GroupTypeId, t => (Guid?)t.Id,
+                (g, t) => new { Group = g, TypeName = t == null ? null : t.Name })
+            .OrderBy(x => x.Group.Name).ThenBy(x => x.Group.Id).PageAsync(page, ct);
         if (groups.Items.Length == 0)
             return new([], groups.NextOffset);
-        var ids = groups.Items.Select(g => g.Id).ToArray();
+        var ids = groups.Items.Select(x => x.Group.Id).ToArray();
         var now = scope.Now;
         // Ending a group leaves its assignments open, so a leader is current only while the group is active too.
         var active = db.Groups.ActiveAt(now).Where(g => ids.Contains(g.Id)).Select(g => g.Id);
@@ -80,11 +84,9 @@ public sealed class GroupService(ApplicationDbContext db, TrackerScope scope) : 
                 })
                 .ToArrayAsync(ct))
             .ToLookup(x => x.GroupId, x => x.Leader);
-        var typeIds = groups.Items.Select(g => g.GroupTypeId).OfType<Guid>().Distinct().ToArray();
-        var typeNames = await db.GroupTypes.Where(t => typeIds.Contains(t.Id)).ToDictionaryAsync(t => t.Id, t => t.Name, ct);
         return new(
-            [.. groups.Items.Select(g => new GroupListItemResponse(g.Id, g.Name, g.StartsAt, g.EndsAt, g.GroupTypeId,
-                g.GroupTypeId is { } typeId ? typeNames[typeId] : null, [.. leaders[g.Id]], g.Version))],
+            [.. groups.Items.Select(x => new GroupListItemResponse(x.Group.Id, x.Group.Name, x.Group.StartsAt, x.Group.EndsAt, x.Group.GroupTypeId,
+                x.TypeName, [.. leaders[x.Group.Id]], x.Group.Version))],
             groups.NextOffset);
     }
 
