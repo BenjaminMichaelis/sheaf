@@ -511,6 +511,38 @@ public class TrackerTests : ChurchApiTestBase
     }
 
     [Test]
+    public async Task GetGroups_PagedWithTypesNamedInReverse_ListsGroupsInNameOrderAcrossPages()
+    {
+        using var staff = await SignInStaffAsync();
+        var zeta = await CreateGroupTypeAsync(staff, "Zeta");
+        var alpha = await CreateGroupTypeAsync(staff, "Alpha");
+        // Created out of name order, and each type named in reverse of its group, so neither creation nor type order matches name order.
+        GroupRequest[] requests =
+        [
+            new("Charlie", staff.Start, alpha.Id),
+            new("Alpha", staff.Start, zeta.Id),
+            new("Bravo", staff.Start),
+        ];
+        foreach (var request in requests)
+        {
+            using var created = await staff.SendAsync(HttpMethod.Post, "/groups", request);
+            await Assert.That(created.StatusCode).IsEqualTo(HttpStatusCode.Created);
+        }
+
+        using var first = await staff.SendAsync(HttpMethod.Get, "/groups?limit=2");
+        var firstPage = await TrackerReadAsync<PagedResponse<GroupListItemResponse>>(first);
+        using var second = await staff.SendAsync(HttpMethod.Get, "/groups?offset=2&limit=2");
+        var secondPage = await TrackerReadAsync<PagedResponse<GroupListItemResponse>>(second);
+
+        await Assert.That(firstPage.Items.Select(g => (g.Name, g.GroupTypeName)))
+            .IsEquivalentTo(new (string Name, string? GroupTypeName)[] { ("Alpha", "Zeta"), ("Bravo", null) }, TUnit.Assertions.Enums.CollectionOrdering.Matching);
+        await Assert.That(firstPage.NextOffset).IsEqualTo(2);
+        await Assert.That(secondPage.Items.Select(g => (g.Name, g.GroupTypeName)))
+            .IsEquivalentTo(new (string Name, string? GroupTypeName)[] { ("Charlie", "Alpha") }, TUnit.Assertions.Enums.CollectionOrdering.Matching);
+        await Assert.That(secondPage.NextOffset).IsNull();
+    }
+
+    [Test]
     public async Task CreateGroup_WithType_AnswersWithTypeName()
     {
         using var staff = await SignInStaffAsync();
