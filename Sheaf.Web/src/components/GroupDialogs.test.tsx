@@ -611,6 +611,25 @@ describe('Group management', () => {
     expect(await screen.findByText(/It couldn't be reloaded: Unavailable\./)).toBeInTheDocument()
   })
 
+  it('EndGroup_EscapeWhileSaving_StaysOpenAndShowsTheOutcome', async () => {
+    let answer: (response: Response) => void = () => {}
+
+    mockGroupApi({ refuse: () => new Promise<Response>(resolve => (answer = resolve)) })
+    const { user } = renderGroupPage()
+
+    await user.click(await screen.findByRole('button', { name: 'End village' }))
+    const dialog = await screen.findByRole('dialog', { name: 'End Tuesday village?' })
+    await user.click(within(dialog).getByRole('button', { name: 'End village' }))
+    await user.keyboard('{Escape}')
+
+    expect(screen.getByRole('dialog', { name: 'End Tuesday village?' })).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeDisabled()
+    expect(within(dialog).getByLabelText(/Last day/)).toBeDisabled()
+    answer(problem(400, { title: INVALID_INPUT }))
+    expect(await within(dialog).findByRole('alert')).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeEnabled()
+  })
+
   it('EndGroup_DoubleClicked_SendsOneEnd', async () => {
     const { ends } = mockGroupApi()
     const { user } = renderGroupPage()
