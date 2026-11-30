@@ -16,6 +16,7 @@ import Typography from '@mui/material/Typography'
 import type { components } from '@/api/schema'
 import { Loading, RetryButton } from '@/components/Feedback'
 import PagedListFooter from '@/components/PagedList'
+import { useSingleMutate } from '@/hooks/useSingleMutate'
 import { useChurch } from '@/contexts/ChurchContext'
 import { churchSettingsQuery, createGroupType, groupTypesQuery, updateChurchSettings, updateGroupType } from '@/services/churchQueries'
 import { pagedState } from '@/utils/paging'
@@ -191,8 +192,6 @@ function GroupTypesSection({ churchId }: { churchId: string }) {
   // Where focus goes when the button it should return to is gone, for example a type that moved to an unloaded page.
   const heading = useRef<HTMLHeadingElement>(null)
   const controls = useRef(new Map<string, HTMLButtonElement>())
-  // Set on the click itself, so a quick double click can't add the type twice before the mutation reports it is pending.
-  const adding = useRef(false)
 
   // Refetches the list, so a renamed type moves to where it sorts. The buttons stay disabled until it is done.
   const refresh = () => queryClient.invalidateQueries({ queryKey: groupTypesQuery(churchId).queryKey })
@@ -209,11 +208,12 @@ function GroupTypesSection({ churchId }: { churchId: string }) {
       enqueueSnackbar(`${created.name} added.`, { variant: 'success' })
     },
     onSettled: () => {
-      adding.current = false
       // Add is disabled while it saves, so focus goes back to the name, ready for the next type or a correction.
       nameField.current?.focus()
     },
   })
+
+  const sendAdd = useSingleMutate(add)
 
   const change = useMutation({
     // Left out, isRetired keeps the type as it is, so a rename never brings a retired type back.
@@ -263,11 +263,10 @@ function GroupTypesSection({ churchId }: { churchId: string }) {
   const submitAdd = () => {
     const trimmed = name.trim()
 
-    if (!trimmed || adding.current) return
+    if (!trimmed) return
 
-    adding.current = true
     change.reset()
-    add.mutate(trimmed)
+    sendAdd(trimmed)
   }
 
   const startChange = (next: TypeChange) => {

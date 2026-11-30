@@ -4,23 +4,20 @@ import { useSnackbar } from 'notistack'
 import Alert from '@mui/material/Alert'
 import Box from '@mui/material/Box'
 import Button from '@mui/material/Button'
-import Dialog from '@mui/material/Dialog'
-import DialogActions from '@mui/material/DialogActions'
-import DialogContent from '@mui/material/DialogContent'
-import DialogTitle from '@mui/material/DialogTitle'
 import Link from '@mui/material/Link'
 import List from '@mui/material/List'
 import ListItem from '@mui/material/ListItem'
 import ListItemText from '@mui/material/ListItemText'
 import MenuItem from '@mui/material/MenuItem'
 import Paper from '@mui/material/Paper'
-import Stack from '@mui/material/Stack'
 import TextField from '@mui/material/TextField'
 import Typography from '@mui/material/Typography'
 import type { components } from '@/api/schema'
 import { RetryButton } from '@/components/Feedback'
+import { FormDialog, FormDialogBody } from '@/components/FormDialog'
 import PagedListFooter from '@/components/PagedList'
 import PersonSearch from '@/components/PersonSearch'
+import { useSingleMutate } from '@/hooks/useSingleMutate'
 import { ApiError } from '@/services/apiClient'
 import { addAssignment, assignmentsKey, assignmentsQuery, changeRole, endAssignment, groupQuery, groupsQuery, type AssignmentRole } from '@/services/churchQueries'
 import { churchDateOf, formatChurchDate, formatDate, nextDate, startOfChurchDay } from '@/utils/dates'
@@ -283,8 +280,6 @@ function reasonFor(error: Error, action: RosterAction, group: Group, word: strin
 function RosterDialog({ churchId, group, timeZoneId, word, manageLeaders, stints, action, onClose, onClosed }: RosterDialogProps) {
   const queryClient = useQueryClient()
   const { enqueueSnackbar } = useSnackbar()
-  // Set on the click itself, so a quick double click makes one change.
-  const sending = useRef(false)
   // Everything under the group: its details (a new version), its people, and its meetings' rosters of who was absent.
   const groupKey = ['church', churchId, 'groups', group.id]
 
@@ -331,10 +326,9 @@ function RosterDialog({ churchId, group, timeZoneId, word, manageLeaders, stints
         if (reason instanceof ApiError && reason.status === 404) void queryClient.resetQueries({ queryKey: groupQuery(churchId, group.id).queryKey })
       }
     },
-    onSettled: () => {
-      sending.current = false
-    },
   })
+
+  const send = useSingleMutate(save)
 
   const close = () => {
     save.reset()
@@ -342,14 +336,13 @@ function RosterDialog({ churchId, group, timeZoneId, word, manageLeaders, stints
   }
 
   return (
-    <Dialog
+    <FormDialog
       open={action !== null}
-      onClose={save.isPending ? undefined : close}
-      fullWidth
-      maxWidth="xs"
+      saving={save.isPending}
+      onClose={close}
       // Focus goes back to what was used if its row is still there, or to the section if not; onClosed decides.
-      disableRestoreFocus
-      slotProps={{ transition: { onExited: onClosed } }}
+      restoreFocus={false}
+      onClosed={onClosed}
     >
       {action && (
         <RosterForm
@@ -360,17 +353,11 @@ function RosterDialog({ churchId, group, timeZoneId, word, manageLeaders, stints
           word={word}
           manageLeaders={manageLeaders}
           saving={save.isPending}
-          error={save.error && !save.isPending ? reasonFor(save.error, action, group, word, manageLeaders, stints, timeZoneId) : null}
-          onSave={(date, role) => {
-            if (sending.current) return
-
-            sending.current = true
-            save.mutate({ next: action, date, role })
-          }}
-          onClose={close}
+          error={save.error ? reasonFor(save.error, action, group, word, manageLeaders, stints, timeZoneId) : null}
+          onSave={(date, role) => send({ next: action, date, role })}
         />
       )}
-    </Dialog>
+    </FormDialog>
   )
 }
 
@@ -383,10 +370,9 @@ interface RosterFormProps {
   saving: boolean
   error: string | null
   onSave: (date: string, role: GroupRole) => void
-  onClose: () => void
 }
 
-function RosterForm({ action, group, timeZoneId, word, manageLeaders, saving, error, onSave, onClose }: RosterFormProps) {
+function RosterForm({ action, group, timeZoneId, word, manageLeaders, saving, error, onSave }: RosterFormProps) {
   const today = churchDateOf(new Date(), timeZoneId)
   const groupStart = churchDateOf(group.startsAt, timeZoneId)
   const assignmentStart = action.kind === 'add' ? groupStart : churchDateOf(action.assignment.startsAt, timeZoneId)
@@ -409,43 +395,29 @@ function RosterForm({ action, group, timeZoneId, word, manageLeaders, saving, er
   const dateLabel = action.kind === 'end' ? 'Last day' : action.kind === 'add' ? 'Joined' : 'From'
 
   return (
-    <form
-      onSubmit={event => {
-        event.preventDefault()
-
-        if (date) onSave(date, action.kind === 'add' && manageLeaders ? role : 'Member')
-      }}
+    <FormDialogBody
+      title={title}
+      submitLabel={action.kind === 'add' ? 'Add' : 'Save'}
+      canSubmit={date !== ''}
+      error={error}
+      onSubmit={() => onSave(date, action.kind === 'add' && manageLeaders ? role : 'Member')}
     >
-      <DialogTitle>{title}</DialogTitle>
-      <DialogContent>
-        <Stack spacing={2} sx={{ pt: 1 }}>
-          {action.kind === 'add' && manageLeaders && (
-            <TextField select label="As" value={role} onChange={event => setRole(event.target.value === 'Leader' ? 'Leader' : 'Member')} disabled={saving}>
-              <MenuItem value="Member">Member</MenuItem>
-              <MenuItem value="Leader">Leader</MenuItem>
-            </TextField>
-          )}
-          <TextField
-            label={dateLabel}
-            type="date"
-            value={date}
-            onChange={event => setDate(event.target.value)}
-            required
-            disabled={saving}
-            helperText={action.kind === 'end' ? `Their time in the ${word} ends when this day does.` : undefined}
-            slotProps={{ inputLabel: { shrink: true }, htmlInput: { min: earliest, max: latest } }}
-          />
-          {error && <Alert severity="error">{error}</Alert>}
-        </Stack>
-      </DialogContent>
-      <DialogActions>
-        <Button onClick={onClose} disabled={saving}>
-          Cancel
-        </Button>
-        <Button type="submit" variant="contained" loading={saving} disabled={!date}>
-          {action.kind === 'add' ? 'Add' : 'Save'}
-        </Button>
-      </DialogActions>
-    </form>
+      {action.kind === 'add' && manageLeaders && (
+        <TextField select label="As" value={role} onChange={event => setRole(event.target.value === 'Leader' ? 'Leader' : 'Member')} disabled={saving}>
+          <MenuItem value="Member">Member</MenuItem>
+          <MenuItem value="Leader">Leader</MenuItem>
+        </TextField>
+      )}
+      <TextField
+        label={dateLabel}
+        type="date"
+        value={date}
+        onChange={event => setDate(event.target.value)}
+        required
+        disabled={saving}
+        helperText={action.kind === 'end' ? `Their time in the ${word} ends when this day does.` : undefined}
+        slotProps={{ inputLabel: { shrink: true }, htmlInput: { min: earliest, max: latest } }}
+      />
+    </FormDialogBody>
   )
 }

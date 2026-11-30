@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useSnackbar } from 'notistack'
@@ -15,6 +15,7 @@ import Container from '@mui/material/Container'
 import { RetryButton } from '@/components/Feedback'
 import { GroupFormDialog } from '@/components/GroupDialogs'
 import PagedListFooter from '@/components/PagedList'
+import { useSingleMutate } from '@/hooks/useSingleMutate'
 import { pagedState } from '@/utils/paging'
 import type { components } from '@/api/schema'
 import { useChurch } from '@/contexts/ChurchContext'
@@ -98,8 +99,6 @@ function NewGroup({ churchId, timeZoneId }: { churchId: string; timeZoneId: stri
   const queryClient = useQueryClient()
   const { enqueueSnackbar } = useSnackbar()
   const [open, setOpen] = useState(false)
-  // Set on the click itself, so a quick double click can't create the group twice before the save reports it is pending.
-  const creating = useRef(false)
 
   const create = useMutation({
     mutationFn: (request: components['schemas']['GroupRequest']) => createGroup(churchId, request),
@@ -108,10 +107,9 @@ function NewGroup({ churchId, timeZoneId }: { churchId: string; timeZoneId: stri
       enqueueSnackbar(`${created.name} created.`, { variant: 'success' })
       navigate(`/groups/${created.id}`)
     },
-    onSettled: () => {
-      creating.current = false
-    },
   })
+
+  const send = useSingleMutate(create)
 
   return (
     <>
@@ -125,12 +123,7 @@ function NewGroup({ churchId, timeZoneId }: { churchId: string; timeZoneId: stri
         groupWord={labels.one}
         saving={create.isPending}
         error={create.error?.message ?? null}
-        onSave={request => {
-          if (creating.current) return
-
-          creating.current = true
-          create.mutate(request)
-        }}
+        onSave={send}
         onClose={() => {
           create.reset()
           setOpen(false)

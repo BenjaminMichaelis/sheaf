@@ -17,6 +17,7 @@ import type { components } from '@/api/schema'
 import { Loading, RetryButton } from '@/components/Feedback'
 import { EndGroupDialog, GroupFormDialog } from '@/components/GroupDialogs'
 import GroupRoster from '@/components/GroupRoster'
+import { useSingleMutate } from '@/hooks/useSingleMutate'
 import PagedListFooter from '@/components/PagedList'
 import { pagedState } from '@/utils/paging'
 import { useChurch } from '@/contexts/ChurchContext'
@@ -126,15 +127,6 @@ function ManageGroup({ churchId, group, timeZoneId, focusPage }: ManageGroupProp
   // The group as it was when a dialog opened; its version is what a change is checked against.
   const [editing, setEditing] = useState<Group | null>(null)
   const [ending, setEnding] = useState<Group | null>(null)
-  // Set on the click itself, so a quick double click sends one change, not a second that the version check would refuse.
-  const sending = useRef(false)
-
-  const send = (start: () => void) => {
-    if (sending.current) return
-
-    sending.current = true
-    start()
-  }
 
   const saved = (updated: Group, message: string) => {
     queryClient.setQueryData(groupQuery(churchId, group.id).queryKey, updated)
@@ -157,10 +149,9 @@ function ManageGroup({ churchId, group, timeZoneId, focusPage }: ManageGroupProp
       setEditing(null)
     },
     onError: refused,
-    onSettled: () => {
-      sending.current = false
-    },
   })
+
+  const sendEdit = useSingleMutate(edit)
 
   const end = useMutation({
     mutationFn: ({ snapshot, endsAt }: { snapshot: Group; endsAt: string }) => endGroup(churchId, snapshot.id, snapshot.version, endsAt),
@@ -169,10 +160,9 @@ function ManageGroup({ churchId, group, timeZoneId, focusPage }: ManageGroupProp
       setEnding(null)
     },
     onError: refused,
-    onSettled: () => {
-      sending.current = false
-    },
   })
+
+  const sendEnd = useSingleMutate(end)
 
   // Starts a refused change again from the group as it is now.
   const reload = useMutation({
@@ -252,7 +242,7 @@ function ManageGroup({ churchId, group, timeZoneId, focusPage }: ManageGroupProp
         saving={edit.isPending}
         error={reasonFor(edit.error, `Check the start: it can't be after anyone joined, and a retired type can't be newly given.`, endedReason)}
         notice={changedElsewhere(edit.error, setEditing)}
-        onSave={request => editing && send(() => edit.mutate({ snapshot: editing, request }))}
+        onSave={request => editing && sendEdit({ snapshot: editing, request })}
         onClose={close(setEditing, edit.reset)}
         restoreFocus={restoreFocus}
         onClosed={closed}
@@ -265,7 +255,7 @@ function ManageGroup({ churchId, group, timeZoneId, focusPage }: ManageGroupProp
         saving={end.isPending}
         error={reasonFor(end.error, `Pick a last day on or after its start, and on or after the day anyone last joined or left.`, endedReason)}
         notice={changedElsewhere(end.error, setEnding)}
-        onEnd={endsAt => ending && send(() => end.mutate({ snapshot: ending, endsAt }))}
+        onEnd={endsAt => ending && sendEnd({ snapshot: ending, endsAt })}
         onClose={close(setEnding, end.reset)}
         restoreFocus={restoreFocus}
         onClosed={closed}

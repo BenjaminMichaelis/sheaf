@@ -22,6 +22,7 @@ import CloseIcon from '@mui/icons-material/Close'
 import type { components } from '@/api/schema'
 import { Loading, RetryButton } from '@/components/Feedback'
 import PersonSearch from '@/components/PersonSearch'
+import { useSingleMutate } from '@/hooks/useSingleMutate'
 import { ApiError } from '@/services/apiClient'
 import { createHousehold, householdKey, householdQuery, personKey, updateHousehold } from '@/services/churchQueries'
 
@@ -211,8 +212,6 @@ function ManageHousehold({ churchId, household, person, heading }: ManageHouseho
   const [label, setLabel] = useState(household.label ?? '')
   // Who is being asked about; kept while the dialog closes so its text doesn't empty mid-fade.
   const [moving, setMoving] = useState<{ match: PersonMatch; open: boolean } | null>(null)
-  // Set on the click itself, so a quick double click can't send two changes before the mutation reports it is pending.
-  const sending = useRef(false)
   const memberIds = household.members.map(member => member.id)
 
   const change = useMutation({
@@ -235,17 +234,9 @@ function ManageHousehold({ churchId, household, person, heading }: ManageHouseho
       enqueueSnackbar(done, { variant: 'success' })
       heading.current?.focus()
     },
-    onSettled: () => {
-      sending.current = false
-    },
   })
 
-  const send = (next: HouseholdChange) => {
-    if (sending.current) return
-
-    sending.current = true
-    change.mutate(next)
-  }
+  const send = useSingleMutate(change)
 
   const closeMoving = () => setMoving(previous => previous && { ...previous, open: false })
 
