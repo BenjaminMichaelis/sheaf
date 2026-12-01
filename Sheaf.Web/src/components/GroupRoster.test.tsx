@@ -47,10 +47,12 @@ interface ApiOptions {
   failReads?: boolean
   /** After a change, reading the roster waits until released, as on a slow connection. */
   slowRefresh?: boolean
+  /** Adding someone waits to answer until released, as on a slow connection. */
+  slowAdd?: boolean
 }
 
 /** A stand-in that keeps the group's assignments and applies the API's rules for changing them (AssignmentService). */
-function mockRosterApi({ role = 'Staff', group = {}, assignments = [lena, max, pat], addable, failReads = false, slowRefresh = false }: ApiOptions = {}) {
+function mockRosterApi({ role = 'Staff', group = {}, assignments = [lena, max, pat], addable, failReads = false, slowRefresh = false, slowAdd = false }: ApiOptions = {}) {
   let stored = [...assignments]
   let currentGroup = { ...village, ...group }
   let readsFail = failReads
@@ -67,6 +69,8 @@ function mockRosterApi({ role = 'Staff', group = {}, assignments = [lena, max, p
 
   let release = () => {}
   const held = new Promise<void>(resolve => (release = resolve))
+  let releaseAdd = () => {}
+  const addHeld = new Promise<void>(resolve => (releaseAdd = resolve))
 
   const listed = async (assignmentRole: Assignment['role']) => {
     if (slowRefresh && sent.length > 0) await held
@@ -79,6 +83,8 @@ function mockRosterApi({ role = 'Staff', group = {}, assignments = [lena, max, p
   const add = (assignmentRole: Assignment['role']) => async (request: Request) => {
     const body: { personId: string; startsAt: string } = await request.json()
     sent.push({ path: new URL(request.url).pathname, body })
+
+    if (slowAdd) await addHeld
 
     if (currentGroup.endsAt !== null) return problem(409, CONFLICT)
 
@@ -199,7 +205,7 @@ function mockRosterApi({ role = 'Staff', group = {}, assignments = [lena, max, p
     stored = stored.map(s => (s.id === id ? { ...s, endsAt } : s))
   }
 
-  return { sent, groupEdits, endGroupElsewhere, fixReads, endStintElsewhere, changeRoleElsewhere, removeGroup, releaseRefresh: () => release() }
+  return { sent, groupEdits, endGroupElsewhere, fixReads, endStintElsewhere, changeRoleElsewhere, removeGroup, releaseRefresh: () => release(), releaseAdd: () => releaseAdd() }
 }
 
 function renderGroupPage() {
@@ -496,7 +502,7 @@ describe('GroupRoster', () => {
   })
 
   it('AddPerson_EscapeWhileSaving_StaysOpenUntilSaved', async () => {
-    const { sent, releaseRefresh } = mockRosterApi({ slowRefresh: true })
+    const { sent, releaseAdd } = mockRosterApi({ slowAdd: true })
     const { user } = renderGroupPage()
 
     await pickZoe(user)
@@ -508,8 +514,9 @@ describe('GroupRoster', () => {
     expect(screen.getByRole('dialog', { name: 'Add Zoe Visitor' })).toBeInTheDocument()
     expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeDisabled()
     expect(within(dialog).getByLabelText(/Joined/)).toBeDisabled()
-    releaseRefresh()
+    releaseAdd()
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(await within(await list('Members')).findByText('Zoe Visitor')).toBeInTheDocument()
   })
 
   it.each([

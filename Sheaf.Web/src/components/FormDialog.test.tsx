@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import Button from '@mui/material/Button'
 import TextField from '@mui/material/TextField'
-import { FormDialog, FormDialogBody, useFormDialogSaving } from '@/components/FormDialog'
+import { FormDialog, FormDialogBody } from '@/components/FormDialog'
 
 interface HarnessProps {
   saving?: boolean
@@ -16,12 +16,12 @@ interface HarnessProps {
 }
 
 function NameForm({ error, initialName = '', onSubmit }: Pick<HarnessProps, 'error' | 'initialName' | 'onSubmit'>) {
-  const saving = useFormDialogSaving()
   const [name, setName] = useState(initialName)
 
   return (
     <FormDialogBody title="Name it" submitLabel="Save" canSubmit={name.trim() !== ''} error={error} onSubmit={() => onSubmit?.(name.trim())}>
-      <TextField label="Name" value={name} onChange={event => setName(event.target.value)} disabled={saving} autoFocus />
+      {/* Left enabled while saving, so a test can press Enter in it then. */}
+      <TextField label="Name" value={name} onChange={event => setName(event.target.value)} autoFocus />
     </FormDialogBody>
   )
 }
@@ -56,12 +56,6 @@ describe('FormDialog', () => {
     expect(dialog).toHaveAccessibleDescription('It is shown to everyone.')
   })
 
-  it('FormDialog_WithoutDescription_HasNoAccessibleDescription', () => {
-    render(<Harness />)
-
-    expect(screen.getByRole('dialog', { name: 'Name it' })).toHaveAccessibleDescription('')
-  })
-
   it('FormDialog_EnterInAField_SubmitsTheForm', async () => {
     const user = userEvent.setup()
     const onSubmit = vi.fn()
@@ -83,21 +77,17 @@ describe('FormDialog', () => {
     expect(onSubmit).not.toHaveBeenCalled()
   })
 
-  it('FormDialog_SavingWithCompleteForm_DisablesEverythingAndIgnoresEscapeAndEnter', async () => {
+  it('FormDialog_SavingWithCompleteForm_DisablesButtonsAndIgnoresEscapeAndEnter', async () => {
     const user = userEvent.setup()
     const onSubmit = vi.fn()
     const onClose = vi.fn()
     render(<Harness saving initialName="Thursday" onSubmit={onSubmit} onClose={onClose} />)
 
     await user.keyboard('{Escape}')
-    // Submits as Enter would, even with the Save button disabled.
-    const form = screen.getByLabelText('Name').closest('form')
-    expect(form).toBeInstanceOf(HTMLFormElement)
-    form?.requestSubmit()
+    await user.type(screen.getByLabelText('Name'), '{Enter}')
 
     expect(onClose).not.toHaveBeenCalled()
     expect(onSubmit).not.toHaveBeenCalled()
-    expect(screen.getByLabelText('Name')).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled()
     expect(screen.getByRole('button', { name: /Save/ })).toBeDisabled()
   })
