@@ -51,7 +51,7 @@ export function errorText(error: Error): string {
  * The body of a successful response. Failed responses already throw an {@link ApiError}, so a success without a body
  * means the API broke its contract; that is reported like any other error, naming `what` was expected.
  */
-export function requireData<T>({ data }: { data?: T }, what: string): T {
+export function requireData<T>({ data }: { data?: T }, what: string): NonNullable<T> {
   if (!data) throw new Error(`${what} response is empty.`)
 
   return data

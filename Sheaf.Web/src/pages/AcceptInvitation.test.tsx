@@ -111,6 +111,17 @@ describe('AcceptInvitation', () => {
     expect(screen.queryByRole('button', { name: 'Accept invitation' })).not.toBeInTheDocument()
   })
 
+  it('AcceptInvitation_PreviewSucceedsWithoutBody_ShowsTheEmptyResponseError', async () => {
+    mockApi({
+      'GET /api/auth/user': () => json(signedOut),
+      'POST /api/invitations/preview': () => new Response(null, { status: 200 }),
+    })
+    renderAccept()
+
+    expect(await screen.findByText('Invitation response is empty.')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Accept invitation' })).not.toBeInTheDocument()
+  })
+
   it.each<[InvitationPreview['status'], string]>([
     ['Expired', 'This invitation has expired'],
     ['Revoked', 'This invitation was revoked'],
