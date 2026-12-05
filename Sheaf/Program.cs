@@ -70,6 +70,7 @@ builder.Services.AddScoped<ChurchClaimsPrincipalFactory>();
 builder.Services.AddScoped<IUserClaimsPrincipalFactory<ApplicationUser>>(services =>
     services.GetRequiredService<ChurchClaimsPrincipalFactory>());
 builder.Services.AddScoped<ChurchCookieEvents>();
+builder.Services.AddScoped<ChurchSessions>();
 builder.Services.TryAddSingleton(TimeProvider.System);
 builder.Services.AddOptions<SecurityStampValidatorOptions>()
     .Configure<TimeProvider>((options, timeProvider) =>

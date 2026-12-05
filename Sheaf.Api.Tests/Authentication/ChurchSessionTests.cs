@@ -4,6 +4,7 @@ using System.Net.Http.Json;
 using System.Security.Claims;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
@@ -28,6 +29,7 @@ using Sheaf.Core.Authentication;
 using Sheaf.Core.Tests;
 using Sheaf.Data;
 using Sheaf.Data.Tenancy;
+using Sheaf.Email;
 using Sheaf.Endpoints;
 
 using TUnit.AspNetCore;
@@ -40,12 +42,15 @@ public class ChurchSessionTests : ChurchApiTestBase
     private readonly ConcurrentQueue<RequestChurchContext> _requestChurchContexts = new();
     private readonly ConcurrentQueue<bool> _trackSwitchRequests = new();
     private readonly QueryRecorder _queries = new();
+    private readonly CapturingOutbox _outbox = new();
 
     protected override void ConfigureTestServices(IServiceCollection services)
     {
         base.ConfigureTestServices(services);
         services.AddSingleton<ILoggerProvider>(new DirectoryAuditProvider(_auditReads));
         services.AddSingleton<IStartupFilter>(new ChurchContextObserver(_requestChurchContexts, _trackSwitchRequests));
+        services.RemoveAll<IEmailOutbox>();
+        services.AddSingleton<IEmailOutbox>(_outbox);
     }
 
     protected override void ConfigureDatabase(DbContextOptionsBuilder options) => options.AddInterceptors(_queries);
@@ -720,6 +725,35 @@ public class ChurchSessionTests : ChurchApiTestBase
     }
 
     [Test]
+    public async Task ConfirmEmailChange_MultipleMembershipsWithChurchSelected_KeepsSelectedChurch()
+    {
+        ApplicationUser user = await CreateUserAsync();
+        await AddMembershipAsync(user, ChurchMembershipRole.Leader);
+        ChurchMembership second = await AddMembershipAsync(user, ChurchMembershipRole.Admin);
+        using HttpClient client = CreateClient();
+        (_, string accountCookie) = await LoginAsync(client, user);
+        (_, string churchCookie, _) = await SwitchChurchAsync(client, accountCookie, second.ChurchId);
+        string newEmail = $"{Guid.NewGuid():N}@example.com";
+        using (HttpResponseMessage started = await PostWithCookieAsync(client, churchCookie, "/api/auth/email",
+            new ChangeEmailRequest(newEmail, Password)))
+        {
+            await Assert.That(started.StatusCode).IsEqualTo(HttpStatusCode.Accepted);
+        }
+        string code = Regex.Match(_outbox.Single(newEmail).Body, @"\b\d{6}\b").Value;
+
+        using HttpResponseMessage confirmed = await PostWithCookieAsync(client, churchCookie, "/api/auth/email/confirm",
+            new ConfirmEmailChangeRequest(newEmail, code));
+        UserInfo info = await ReadUserAsync(confirmed);
+        string renewedCookie = ReadCookie(confirmed);
+
+        await Assert.That(info.Email).IsEqualTo(newEmail);
+        await Assert.That(info.CurrentChurch?.ChurchId).IsEqualTo(second.ChurchId);
+        await AssertSelectionAsync(ReadTicket(renewedCookie).Principal, second);
+        using HttpResponseMessage current = await GetUserAsync(client, renewedCookie);
+        await Assert.That((await ReadUserAsync(current)).CurrentChurch?.ChurchId).IsEqualTo(second.ChurchId);
+    }
+
+    [Test]
     public async Task SwitchChurch_SameChurchAfterRoleChange_RejectsStaleCookie()
     {
         ApplicationUser user = await CreateUserAsync();
@@ -1210,6 +1244,13 @@ public class ChurchSessionTests : ChurchApiTestBase
         church.MapMethods("/read", ["GET", "HEAD", "OPTIONS", "TRACE"], () => TypedResults.Ok());
         await app.StartAsync();
         return app;
+    }
+
+    private static async Task<HttpResponseMessage> PostWithCookieAsync(HttpClient client, string cookie, string path, object body)
+    {
+        using HttpRequestMessage request = new(HttpMethod.Post, path) { Content = JsonContent.Create(body) };
+        request.Headers.Add(HeaderNames.Cookie, cookie);
+        return await client.SendAsync(request);
     }
 
     private static async Task<HttpResponseMessage> GetUserAsync(HttpClient client, string cookie)

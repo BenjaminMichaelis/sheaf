@@ -19,8 +19,7 @@ internal static class AuthEndpoints
 
         group.MapPost("/login", async Task<Results<Ok<UserInfo>, UnauthorizedHttpResult, ProblemHttpResult>> (
             LoginRequest request, SignInManager<ApplicationUser> signInManager, UserManager<ApplicationUser> userManager,
-            AccountEmails emails, IChurchAccessService churchAccess, ICurrentChurch currentChurch,
-            CancellationToken cancellationToken) =>
+            AccountEmails emails, ChurchSessions sessions, CancellationToken cancellationToken) =>
         {
             var user = await userManager.FindByEmailAsync(request.Email);
             if (user is null)
@@ -52,7 +51,7 @@ internal static class AuthEndpoints
 
             if (result.Succeeded)
             {
-                return TypedResults.Ok(await CreateUserInfoAsync(user, churchAccess, currentChurch, cancellationToken));
+                return TypedResults.Ok(await sessions.UserInfoAsync(user, cancellationToken));
             }
 
             return TypedResults.Unauthorized();
@@ -78,8 +77,7 @@ internal static class AuthEndpoints
 
         group.MapPost("/church/{churchId}", async Task<Results<Ok<UserInfo>, ProblemHttpResult, UnauthorizedHttpResult>> (
             Guid churchId, ClaimsPrincipal user, SignInManager<ApplicationUser> signInManager,
-            IChurchAccessService churchAccess, ICurrentChurch currentChurch,
-            ChurchClaimsPrincipalFactory principalFactory, CancellationToken cancellationToken) =>
+            IChurchAccessService churchAccess, ChurchSessions sessions, CancellationToken cancellationToken) =>
         {
             if (!signInManager.IsSignedIn(user))
             {
@@ -111,8 +109,7 @@ internal static class AuthEndpoints
                     title: "Church access denied.");
             }
 
-            return TypedResults.Ok(await SignInToSelectionAsync(
-                verifiedUser, result.Selection, signInManager, principalFactory, churchAccess, currentChurch, cancellationToken));
+            return TypedResults.Ok(await sessions.SwitchToChurchAsync(verifiedUser, result.Selection, cancellationToken));
         })
         .RequireAuthorization(SheafPolicies.Authenticated)
         .WithMetadata(new ChurchSwitchEndpointMetadata())
@@ -126,8 +123,8 @@ internal static class AuthEndpoints
         .ProducesProblem(StatusCodes.Status409Conflict);
 
         group.MapGet("/user", async (
-            ClaimsPrincipal user, UserManager<ApplicationUser> userManager,
-            IChurchAccessService churchAccess, ICurrentChurch currentChurch, CancellationToken cancellationToken) =>
+            ClaimsPrincipal user, UserManager<ApplicationUser> userManager, ChurchSessions sessions,
+            CancellationToken cancellationToken) =>
         {
             if (user.Identity?.IsAuthenticated != true)
             {
@@ -138,7 +135,7 @@ internal static class AuthEndpoints
 
             return TypedResults.Ok(appUser is null
                 ? new UserInfo { IsAuthenticated = false }
-                : await CreateUserInfoAsync(appUser, churchAccess, currentChurch, cancellationToken));
+                : await sessions.UserInfoAsync(appUser, cancellationToken));
         })
         .WithName("GetCurrentUser")
         .AllowAnonymous()
@@ -146,56 +143,6 @@ internal static class AuthEndpoints
         .Produces<UserInfo>(StatusCodes.Status200OK);
 
         return app;
-    }
-
-    /// <summary>
-    /// Re-issues the session cookie for <paramref name="selection"/>, which the caller has just checked (a church switch, or
-    /// an accepted invitation), and returns the account as it now stands. The cookie carries the account's current security
-    /// stamp, so a stamp rotated in this request doesn't end the session it re-issues. The endpoint needs
-    /// <see cref="ChurchSwitchEndpointMetadata"/>, so sliding renewal doesn't overwrite the new cookie.
-    /// </summary>
-    internal static async Task<UserInfo> SignInToSelectionAsync(
-        ApplicationUser user, ChurchSelection selection, SignInManager<ApplicationUser> signInManager,
-        ChurchClaimsPrincipalFactory principalFactory, IChurchAccessService churchAccess, ICurrentChurch currentChurch,
-        CancellationToken cancellationToken)
-    {
-        UserInfo info = await CreateUserInfoAsync(user, churchAccess, currentChurch, cancellationToken, selection);
-        principalFactory.SwitchSelection = selection;
-        try
-        {
-            await signInManager.RefreshSignInAsync(user);
-        }
-        finally
-        {
-            principalFactory.SwitchSelection = null;
-        }
-
-        return info;
-    }
-
-    internal static async Task<UserInfo> CreateUserInfoAsync(
-        ApplicationUser user, IChurchAccessService churchAccess,
-        ICurrentChurch currentChurch, CancellationToken cancellationToken, ChurchSelection? currentSelection = null)
-    {
-        IReadOnlyList<ChurchInfo> churches = await churchAccess.GetChurchesForUserAsync(user, cancellationToken);
-        Guid? currentChurchId = currentSelection?.ChurchId ?? currentChurch.ChurchId;
-        ChurchInfo? selection = churches.SingleOrDefault(church => church.ChurchId == currentChurchId);
-        if (selection is not null && currentSelection is not null)
-        {
-            selection = selection with { Role = currentSelection.Role };
-        }
-
-        return new UserInfo
-        {
-            UserId = user.Id,
-            UserName = user.UserName ?? "",
-            Email = user.Email ?? "",
-            FirstName = user.FirstName,
-            LastName = user.LastName,
-            IsAuthenticated = true,
-            Churches = churches,
-            CurrentChurch = selection
-        };
     }
 }
 
