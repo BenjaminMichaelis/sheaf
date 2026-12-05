@@ -113,7 +113,7 @@ internal static class AccountEndpoints
 
     private static async Task<Results<Ok<UserInfo>, ValidationProblem>> ConfirmEmailAsync(
         ConfirmEmailRequest request, UserManager<ApplicationUser> userManager, SignInManager<ApplicationUser> signInManager,
-        IChurchAccessService churchAccess, ICurrentChurch currentChurch, CancellationToken cancellationToken)
+        ChurchSessions sessions, CancellationToken cancellationToken)
     {
         string email = request.Email.Trim();
         ApplicationUser? user = await userManager.FindByEmailAsync(email);
@@ -136,7 +136,7 @@ internal static class AccountEndpoints
             return problem;
         }
         await signInManager.SignInAsync(user, isPersistent: false);
-        return TypedResults.Ok(await AuthEndpoints.CreateUserInfoAsync(user, churchAccess, currentChurch, cancellationToken));
+        return TypedResults.Ok(await sessions.UserInfoAsync(user, cancellationToken));
     }
 
     private static async Task<Accepted> ResendConfirmationAsync(
@@ -181,7 +181,7 @@ internal static class AccountEndpoints
 
     private static async Task<Results<Ok<UserInfo>, ValidationProblem, UnauthorizedHttpResult>> UpdateProfileAsync(
         UpdateProfileRequest request, ClaimsPrincipal principal, UserManager<ApplicationUser> userManager,
-        IChurchAccessService churchAccess, ICurrentChurch currentChurch, CancellationToken cancellationToken)
+        ChurchSessions sessions, CancellationToken cancellationToken)
     {
         if (await userManager.GetUserAsync(principal) is not { } user)
         {
@@ -192,7 +192,7 @@ internal static class AccountEndpoints
         user.LastName = request.LastName.Trim();
         IdentityResult saved = await userManager.UpdateAsync(user);
         return saved.Succeeded
-            ? TypedResults.Ok(await AuthEndpoints.CreateUserInfoAsync(user, churchAccess, currentChurch, cancellationToken))
+            ? TypedResults.Ok(await sessions.UserInfoAsync(user, cancellationToken))
             : ToValidationProblem(saved);
     }
 
@@ -221,8 +221,7 @@ internal static class AccountEndpoints
 
     private static async Task<Results<Ok<UserInfo>, ValidationProblem, UnauthorizedHttpResult>> ConfirmEmailChangeAsync(
         ConfirmEmailChangeRequest request, ClaimsPrincipal principal, UserManager<ApplicationUser> userManager,
-        SignInManager<ApplicationUser> signInManager, ChurchClaimsPrincipalFactory principalFactory, ApplicationDbContext db, AccountEmails emails,
-        IChurchAccessService churchAccess, ICurrentChurch currentChurch, CancellationToken cancellationToken)
+        ApplicationDbContext db, AccountEmails emails, ChurchSessions sessions, CancellationToken cancellationToken)
     {
         if (await userManager.GetUserAsync(principal) is not { } user)
         {
@@ -249,16 +248,7 @@ internal static class AccountEndpoints
         }
         await emails.SendEmailChangedAsync(oldEmail);
 
-        principalFactory.RenewalPrincipal = principal;
-        try
-        {
-            await signInManager.RefreshSignInAsync(user);
-        }
-        finally
-        {
-            principalFactory.RenewalPrincipal = null;
-        }
-        return TypedResults.Ok(await AuthEndpoints.CreateUserInfoAsync(user, churchAccess, currentChurch, cancellationToken));
+        return TypedResults.Ok(await sessions.RenewAsync(user, principal, cancellationToken));
     }
 
     /// <summary>

@@ -66,8 +66,7 @@ internal static class InvitationEndpoints
 
         link.MapPost("/accept", async Task<Results<Ok<UserInfo>, ProblemHttpResult, UnauthorizedHttpResult>> (
             InvitationLinkRequest request, ClaimsPrincipal principal, SignInManager<ApplicationUser> signInManager,
-            IInvitationAcceptance invitations, IChurchAccessService churchAccess, ICurrentChurch currentChurch,
-            ChurchClaimsPrincipalFactory principalFactory, CancellationToken ct) =>
+            IInvitationAcceptance invitations, ChurchSessions sessions, CancellationToken ct) =>
             {
                 ApplicationUser? user = await signInManager.ValidateSecurityStampAsync(principal);
                 if (user is null || !user.EmailConfirmed)
@@ -82,8 +81,7 @@ internal static class InvitationEndpoints
 
                 // Like a church switch: the session moves to the church just joined, with a cookie carrying the account's
                 // security stamp, which a raised role rotated.
-                return TypedResults.Ok(await AuthEndpoints.SignInToSelectionAsync(
-                    user, selection, signInManager, principalFactory, churchAccess, currentChurch, ct));
+                return TypedResults.Ok(await sessions.SwitchToChurchAsync(user, selection, ct));
             })
             .RequireAuthorization(SheafPolicies.Authenticated)
             .WithMetadata(new ChurchSwitchEndpointMetadata())

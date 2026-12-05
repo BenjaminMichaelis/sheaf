@@ -1,7 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Identity;
@@ -18,7 +17,7 @@ using Sheaf.Endpoints;
 namespace Sheaf.Api.Tests.Authentication;
 
 /// <summary>The account email requirements in README "Accounts and email verification", through the HTTP API.</summary>
-public partial class AccountEmailTests : InMemoryApiTest
+public class AccountEmailTests : InMemoryApiTest
 {
     private const string Password = "Account-test-Password1!";
     private const string OtherPassword = "Account-other-Password2!";
@@ -44,7 +43,7 @@ public partial class AccountEmailTests : InMemoryApiTest
 
         await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.Accepted);
         await Assert.That(response.Headers.Contains(HeaderNames.SetCookie)).IsFalse();
-        await Assert.That(CodeIn(_outbox.Single(email))).IsNotNull();
+        await Assert.That(CapturingOutbox.CodeIn(_outbox.Single(email))).IsNotNull();
         await LoginRequiresVerificationAsync(client, email, Password);
     }
 
@@ -59,7 +58,7 @@ public partial class AccountEmailTests : InMemoryApiTest
 
         await Assert.That(taken.StatusCode).IsEqualTo(fresh.StatusCode);
         await Assert.That(await taken.Content.ReadAsStringAsync()).IsEqualTo(await fresh.Content.ReadAsStringAsync());
-        await Assert.That(CodeIn(_outbox.Single(Address(existing)))).IsNull();
+        await Assert.That(CapturingOutbox.CodeIn(_outbox.Single(Address(existing)))).IsNull();
         await LoginAsync(client, Address(existing), Password);
     }
 
@@ -94,7 +93,7 @@ public partial class AccountEmailTests : InMemoryApiTest
         using HttpResponseMessage response = await RegisterAsync(client, Address(member), OtherPassword);
 
         await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.Accepted);
-        await Assert.That(CodeIn(_outbox.Single(Address(member)))).IsNotNull();
+        await Assert.That(CapturingOutbox.CodeIn(_outbox.Single(Address(member)))).IsNotNull();
         await LoginRequiresVerificationAsync(client, Address(member), Password);
         using HttpResponseMessage attackerPassword = await client.PostAsJsonAsync("/api/auth/login", new LoginRequest(Address(member), OtherPassword));
         await Assert.That(attackerPassword.StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
@@ -121,7 +120,7 @@ public partial class AccountEmailTests : InMemoryApiTest
         using HttpResponseMessage response = await RegisterAsync(client, email, Password);
 
         await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.Accepted);
-        await Assert.That(CodeIn(_outbox.Single(email))).IsNotNull();
+        await Assert.That(CapturingOutbox.CodeIn(_outbox.Single(email))).IsNotNull();
     }
 
     [Test]
@@ -131,7 +130,7 @@ public partial class AccountEmailTests : InMemoryApiTest
         string email = NewEmail();
         using (await RegisterAsync(client, email, Password)) { }
 
-        using HttpResponseMessage response = await ConfirmAsync(client, email, Password, $" {LatestCode(email)} ");
+        using HttpResponseMessage response = await ConfirmAsync(client, email, Password, $" {_outbox.LatestCode(email)} ");
 
         await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.OK);
         UserInfo info = await response.Content.ReadFromJsonAsync<UserInfo>() ?? throw new InvalidOperationException("No user info.");
@@ -152,7 +151,7 @@ public partial class AccountEmailTests : InMemoryApiTest
         Time.Advance(TimeSpan.FromMinutes(1));
         using (await ResendAsync(client, email)) { }
 
-        using HttpResponseMessage confirmed = await ConfirmAsync(client, email, Password, LatestCode(email));
+        using HttpResponseMessage confirmed = await ConfirmAsync(client, email, Password, _outbox.LatestCode(email));
 
         await Assert.That(confirmed.StatusCode).IsEqualTo(HttpStatusCode.OK);
         await LoginAsync(client, email, Password);
@@ -208,7 +207,7 @@ public partial class AccountEmailTests : InMemoryApiTest
         using HttpClient client = CreateClient();
         string email = NewEmail();
         using (await RegisterAsync(client, email, Password)) { }
-        string code = LatestCode(email);
+        string code = _outbox.LatestCode(email);
         Time.Advance(TimeSpan.FromMinutes(10));
 
         using HttpResponseMessage response = await ConfirmAsync(client, email, Password, code);
@@ -223,7 +222,7 @@ public partial class AccountEmailTests : InMemoryApiTest
         using HttpClient client = CreateClient();
         ApplicationUser user = await CreateUserAsync(confirmed: false);
         await LoginRequiresVerificationAsync(client, Address(user), Password);
-        string code = LatestCode(Address(user));
+        string code = _outbox.LatestCode(Address(user));
 
         for (int attempt = 0; attempt < 5; attempt++)
         {
@@ -244,7 +243,7 @@ public partial class AccountEmailTests : InMemoryApiTest
         using HttpClient client = CreateClient();
         ApplicationUser user = await CreateUserAsync(confirmed: false);
         await LoginRequiresVerificationAsync(client, Address(user), Password);
-        string code = LatestCode(Address(user));
+        string code = _outbox.LatestCode(Address(user));
         for (int attempt = 0; attempt < 4; attempt++)
         {
             using HttpResponseMessage failed = await ConfirmAsync(client, Address(user), Password, WrongCode(code));
@@ -264,7 +263,7 @@ public partial class AccountEmailTests : InMemoryApiTest
         using (await RegisterAsync(client, email, Password)) { }
 
         using HttpResponseMessage unknown = await ConfirmAsync(client, NewEmail(), Password, "123456");
-        using HttpResponseMessage wrong = await ConfirmAsync(client, email, Password, WrongCode(LatestCode(email)));
+        using HttpResponseMessage wrong = await ConfirmAsync(client, email, Password, WrongCode(_outbox.LatestCode(email)));
 
         await Assert.That(unknown.StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
         await Assert.That(wrong.StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
@@ -379,7 +378,7 @@ public partial class AccountEmailTests : InMemoryApiTest
         using JsonDocument problem = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         await Assert.That(problem.RootElement.GetProperty("type").GetString()).IsEqualTo(EmailNotConfirmed);
         await Assert.That(response.Headers.Contains(HeaderNames.SetCookie)).IsFalse();
-        using HttpResponseMessage confirmed = await ConfirmAsync(client, Address(user), Password, LatestCode(Address(user)));
+        using HttpResponseMessage confirmed = await ConfirmAsync(client, Address(user), Password, _outbox.LatestCode(Address(user)));
         await Assert.That(confirmed.StatusCode).IsEqualTo(HttpStatusCode.OK);
     }
 
@@ -406,7 +405,7 @@ public partial class AccountEmailTests : InMemoryApiTest
         await UseUpDailyConfirmationCodesAsync(user);
 
         await LoginRequiresVerificationAsync(client, Address(user), Password);
-        using HttpResponseMessage confirmed = await ConfirmAsync(client, Address(user), Password, LatestCode(Address(user)));
+        using HttpResponseMessage confirmed = await ConfirmAsync(client, Address(user), Password, _outbox.LatestCode(Address(user)));
 
         await Assert.That(confirmed.StatusCode).IsEqualTo(HttpStatusCode.OK);
     }
@@ -536,7 +535,7 @@ public partial class AccountEmailTests : InMemoryApiTest
         ApplicationUser user = await CreateUserAsync(confirmed: false);
         using (await ForgotAsync(client, Address(user))) { }
 
-        using HttpResponseMessage reset = await ResetAsync(client, Address(user), LatestCode(Address(user)), OtherPassword);
+        using HttpResponseMessage reset = await ResetAsync(client, Address(user), _outbox.LatestCode(Address(user)), OtherPassword);
 
         await Assert.That(reset.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
         await LoginAsync(client, Address(user), OtherPassword);
@@ -560,7 +559,7 @@ public partial class AccountEmailTests : InMemoryApiTest
         }
         using (await ForgotAsync(client, Address(user))) { }
 
-        using HttpResponseMessage reset = await ResetAsync(client, Address(user), LatestCode(Address(user)), ThirdPassword);
+        using HttpResponseMessage reset = await ResetAsync(client, Address(user), _outbox.LatestCode(Address(user)), ThirdPassword);
 
         await Assert.That(reset.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
         await LoginAsync(client, Address(user), ThirdPassword);
@@ -574,7 +573,7 @@ public partial class AccountEmailTests : InMemoryApiTest
         string otherSession = await LoginAsync(client, Address(user), Password);
         await Assert.That(await IsSignedInAsync(client, otherSession)).IsTrue();
         using (await ForgotAsync(client, Address(user))) { }
-        using (await ResetAsync(client, Address(user), LatestCode(Address(user)), OtherPassword)) { }
+        using (await ResetAsync(client, Address(user), _outbox.LatestCode(Address(user)), OtherPassword)) { }
         Time.Advance(TimeSpan.FromMinutes(5) + TimeSpan.FromSeconds(1));
 
         bool signedIn = await IsSignedInAsync(client, otherSession);
@@ -588,7 +587,7 @@ public partial class AccountEmailTests : InMemoryApiTest
         using HttpClient client = CreateClient();
         ApplicationUser user = await CreateUserAsync(confirmed: true);
         using (await ForgotAsync(client, Address(user))) { }
-        string code = LatestCode(Address(user));
+        string code = _outbox.LatestCode(Address(user));
         using (HttpResponseMessage first = await ResetAsync(client, Address(user), code, OtherPassword))
         {
             await Assert.That(first.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
@@ -606,7 +605,7 @@ public partial class AccountEmailTests : InMemoryApiTest
         using HttpClient client = CreateClient();
         ApplicationUser user = await CreateUserAsync(confirmed: true);
         using (await ForgotAsync(client, Address(user))) { }
-        string code = LatestCode(Address(user));
+        string code = _outbox.LatestCode(Address(user));
         for (int attempt = 0; attempt < 5; attempt++)
         {
             using HttpResponseMessage failed = await ResetAsync(client, Address(user), WrongCode(code), OtherPassword);
@@ -642,13 +641,13 @@ public partial class AccountEmailTests : InMemoryApiTest
 
         using HttpResponseMessage started = await PostAsync(client, cookie, "/api/auth/email", new ChangeEmailRequest(newEmail, Password));
         using HttpResponseMessage confirmed = await PostAsync(client, cookie, "/api/auth/email/confirm",
-            new ConfirmEmailChangeRequest(newEmail, LatestCode(newEmail)));
+            new ConfirmEmailChangeRequest(newEmail, _outbox.LatestCode(newEmail)));
 
         await Assert.That(started.StatusCode).IsEqualTo(HttpStatusCode.Accepted);
         await Assert.That(confirmed.StatusCode).IsEqualTo(HttpStatusCode.OK);
         UserInfo info = await confirmed.Content.ReadFromJsonAsync<UserInfo>() ?? throw new InvalidOperationException("No user info.");
         await Assert.That(info.Email).IsEqualTo(newEmail);
-        await Assert.That(CodeIn(_outbox.Single(oldEmail))).IsNull();
+        await Assert.That(CapturingOutbox.CodeIn(_outbox.Single(oldEmail))).IsNull();
         await LoginAsync(client, newEmail, Password);
         using HttpResponseMessage oldLogin = await client.PostAsJsonAsync("/api/auth/login", new LoginRequest(oldEmail, Password));
         await Assert.That(oldLogin.StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
@@ -681,7 +680,7 @@ public partial class AccountEmailTests : InMemoryApiTest
 
         await Assert.That(taken.StatusCode).IsEqualTo(free.StatusCode);
         await Assert.That(await taken.Content.ReadAsStringAsync()).IsEqualTo(await free.Content.ReadAsStringAsync());
-        await Assert.That(CodeIn(_outbox.Single(Address(other)))).IsNull();
+        await Assert.That(CapturingOutbox.CodeIn(_outbox.Single(Address(other)))).IsNull();
     }
 
     [Test]
@@ -692,7 +691,7 @@ public partial class AccountEmailTests : InMemoryApiTest
         string newEmail = NewEmail();
         string cookie = await LoginAsync(client, Address(user), Password);
         using (await PostAsync(client, cookie, "/api/auth/email", new ChangeEmailRequest(newEmail, Password))) { }
-        string code = LatestCode(newEmail);
+        string code = _outbox.LatestCode(newEmail);
         await CreateUserAsync(confirmed: true, newEmail);
 
         using HttpResponseMessage confirmed = await PostAsync(client, cookie, "/api/auth/email/confirm", new ConfirmEmailChangeRequest(newEmail, code));
@@ -709,10 +708,10 @@ public partial class AccountEmailTests : InMemoryApiTest
         ApplicationUser user = await CreateUserAsync(confirmed: true);
         string newEmail = NewEmail();
         using (await ForgotAsync(client, Address(user))) { }
-        string resetCode = LatestCode(Address(user));
+        string resetCode = _outbox.LatestCode(Address(user));
         string cookie = await LoginAsync(client, Address(user), Password);
         using (await PostAsync(client, cookie, "/api/auth/email", new ChangeEmailRequest(newEmail, Password))) { }
-        string changeCode = LatestCode(newEmail);
+        string changeCode = _outbox.LatestCode(newEmail);
         using (await ResetAsync(client, Address(user), resetCode, OtherPassword)) { }
         cookie = await LoginAsync(client, Address(user), OtherPassword);
 
@@ -729,7 +728,7 @@ public partial class AccountEmailTests : InMemoryApiTest
         string newEmail = NewEmail();
         string cookie = await LoginAsync(client, Address(user), Password);
         using (await PostAsync(client, cookie, "/api/auth/email", new ChangeEmailRequest(newEmail, Password))) { }
-        string code = LatestCode(newEmail);
+        string code = _outbox.LatestCode(newEmail);
         for (int attempt = 0; attempt < 5; attempt++)
         {
             using HttpResponseMessage failed = await PostAsync(client, cookie, "/api/auth/email/confirm",
@@ -760,7 +759,7 @@ public partial class AccountEmailTests : InMemoryApiTest
         }
 
         using HttpResponseMessage confirmed = await PostAsync(client, cookie, "/api/auth/email/confirm",
-            new ConfirmEmailChangeRequest(newEmail.ToLowerInvariant(), LatestCode(newEmail)));
+            new ConfirmEmailChangeRequest(newEmail.ToLowerInvariant(), _outbox.LatestCode(newEmail)));
 
         await Assert.That(confirmed.StatusCode).IsEqualTo(HttpStatusCode.OK);
         await LoginAsync(client, newEmail, Password);
@@ -841,12 +840,6 @@ public partial class AccountEmailTests : InMemoryApiTest
         return problem.RootElement.GetProperty("errors").Clone();
     }
 
-    private string LatestCode(string email) =>
-        CodeIn(_outbox.To(email)[^1]) ?? throw new InvalidOperationException($"The last email to {email} had no code.");
-
-    private static string? CodeIn(EmailMessage message) =>
-        CodePattern().Match(message.Body) is { Success: true } match ? match.Value : null;
-
     /// <summary>Issues the day's anonymous allowance of confirmation codes, as an attacker calling resend would.</summary>
     private Task UseUpDailyConfirmationCodesAsync(ApplicationUser created) =>
         IssueConfirmationCodesAsync(created, EmailCodeTokenProvider.MaxIssuedPerDay);
@@ -911,7 +904,4 @@ public partial class AccountEmailTests : InMemoryApiTest
         });
         return user;
     }
-
-    [GeneratedRegex(@"\b\d{6}\b")]
-    private static partial Regex CodePattern();
 }
