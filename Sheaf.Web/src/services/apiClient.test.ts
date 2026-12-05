@@ -9,6 +9,7 @@ import {
   churchHeaders,
   EMAIL_NOT_CONFIRMED,
   onChurchConflict,
+  requireData,
   setActiveChurch,
 } from './apiClient'
 
@@ -284,5 +285,15 @@ describe('apiClient', () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 401 }))
 
     await expect(apiClient.POST('/api/auth/logout')).rejects.toThrow('HTTP error! status: 401')
+  })
+
+  it('requireData_SuccessWithBody_ReturnsTheBody', () => {
+    const group = { id: 'g1', name: 'Tuesday village' }
+
+    expect(requireData({ data: group }, 'Group')).toBe(group)
+  })
+
+  it('requireData_SuccessWithoutBody_ThrowsNamingWhatWasExpected', () => {
+    expect(() => requireData({}, 'Group')).toThrow('Group response is empty.')
   })
 })
