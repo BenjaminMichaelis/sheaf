@@ -37,7 +37,7 @@ interface ApiOptions {
   role?: ChurchRole
   group?: Partial<Group>
   /** Answers a create, edit or end instead of saving it, to model a refusal. */
-  refuse?: () => Response
+  refuse?: () => Response | Promise<Response>
   /** When the first person joined; as the API does, a start after it is refused (400). */
   joinedAt?: string
   /** Reading the group types fails. */
@@ -509,6 +509,41 @@ describe('Group management', () => {
     expect(await screen.findByRole('link', { name: 'Wednesday village' })).toBeInTheDocument()
   })
 
+  it('EditGroup_DoubleClicked_SendsOneEdit', async () => {
+    const { edits } = mockGroupApi()
+    const { user } = renderGroupPage()
+
+    await user.click(await screen.findByRole('button', { name: 'Edit' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Edit Tuesday village' })
+    // Two clicks in the same tick, before the save can report that it is under way.
+    const save = within(dialog).getByRole('button', { name: 'Save' })
+    fireEvent.click(save)
+    fireEvent.click(save)
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(edits).toHaveLength(1)
+    expect(screen.queryByText(/Someone changed this village/)).not.toBeInTheDocument()
+  })
+
+  it('EditGroup_EscapeWhileSaving_StaysOpenAndShowsTheOutcome', async () => {
+    let answer: (response: Response) => void = () => {}
+
+    mockGroupApi({ refuse: () => new Promise<Response>(resolve => (answer = resolve)) })
+    const { user } = renderGroupPage()
+
+    await user.click(await screen.findByRole('button', { name: 'Edit' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Edit Tuesday village' })
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }))
+    await user.keyboard('{Escape}')
+
+    expect(screen.getByRole('dialog', { name: 'Edit Tuesday village' })).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeDisabled()
+    expect(within(dialog).getByLabelText(/Name/)).toBeDisabled()
+    answer(problem(400, { title: INVALID_INPUT }))
+    expect(await within(dialog).findByRole('alert')).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeEnabled()
+  })
+
   it('EditGroup_Cancelled_ReturnsFocusToEdit', async () => {
     mockGroupApi()
     const { user } = renderGroupPage()
@@ -574,6 +609,25 @@ describe('Group management', () => {
     await user.click(screen.getByRole('button', { name: 'Reload' }))
 
     expect(await screen.findByText(/It couldn't be reloaded: Unavailable\./)).toBeInTheDocument()
+  })
+
+  it('EndGroup_EscapeWhileSaving_StaysOpenAndShowsTheOutcome', async () => {
+    let answer: (response: Response) => void = () => {}
+
+    mockGroupApi({ refuse: () => new Promise<Response>(resolve => (answer = resolve)) })
+    const { user } = renderGroupPage()
+
+    await user.click(await screen.findByRole('button', { name: 'End village' }))
+    const dialog = await screen.findByRole('dialog', { name: 'End Tuesday village?' })
+    await user.click(within(dialog).getByRole('button', { name: 'End village' }))
+    await user.keyboard('{Escape}')
+
+    expect(screen.getByRole('dialog', { name: 'End Tuesday village?' })).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeDisabled()
+    expect(within(dialog).getByLabelText(/Last day/)).toBeDisabled()
+    answer(problem(400, { title: INVALID_INPUT }))
+    expect(await within(dialog).findByRole('alert')).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeEnabled()
   })
 
   it('EndGroup_DoubleClicked_SendsOneEnd', async () => {
