@@ -28,6 +28,7 @@ interface ConfirmMeetingDialogProps {
   /** True when the group already has a meeting on this date. */
   sameDay: boolean
   duplicates: PossibleDuplicate[]
+  /** Whether the confirmed save is under way; the dialog stays open, and can't be closed, until it is done. */
   saving: boolean
   onUseExisting: (duplicate: PossibleDuplicate, person: PersonMatch) => void
   onSaveAnyway: () => void
@@ -40,7 +41,7 @@ interface ConfirmMeetingDialogProps {
  */
 export default function ConfirmMeetingDialog({ open, groupLabel, sameDay, duplicates, saving, onUseExisting, onSaveAnyway, onClose }: ConfirmMeetingDialogProps) {
   return (
-    <Dialog open={open} onClose={onClose} fullWidth maxWidth="sm">
+    <Dialog open={open} onClose={saving ? undefined : onClose} fullWidth maxWidth="sm">
       <DialogTitle>Check before saving</DialogTitle>
       <DialogContent>
         {sameDay && (
@@ -59,7 +60,7 @@ export default function ConfirmMeetingDialog({ open, groupLabel, sameDay, duplic
                   key={match.id}
                   secondaryAction={
                     // The accessible name starts with the visible text, so voice control users can say what they see.
-                    <Button size="small" onClick={() => onUseExisting(duplicate, match)} aria-label={`Use this person: ${match.name}`}>
+                    <Button size="small" onClick={() => onUseExisting(duplicate, match)} disabled={saving} aria-label={`Use this person: ${match.name}`}>
                       Use this person
                     </Button>
                   }
@@ -75,7 +76,9 @@ export default function ConfirmMeetingDialog({ open, groupLabel, sameDay, duplic
         )}
       </DialogContent>
       <DialogActions>
-        <Button onClick={onClose}>Go back</Button>
+        <Button onClick={onClose} disabled={saving}>
+          Go back
+        </Button>
         <Button onClick={onSaveAnyway} loading={saving} variant="contained">
           Save anyway
         </Button>

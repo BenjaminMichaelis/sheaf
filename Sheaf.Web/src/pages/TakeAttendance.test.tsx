@@ -1,5 +1,5 @@
 import { Route, Routes } from 'react-router-dom'
-import { screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import type { components } from '@/api/schema'
 import { CONFIRMATION_REQUIRED_PROBLEM_TYPE, type ConfirmationReasons } from '@/services/apiClient'
@@ -299,7 +299,7 @@ describe('TakeAttendance', () => {
     expect(saved.map(request => request.confirm)).toEqual([false, true])
   })
 
-  it('TakeAttendance_SaveAnywayInFlight_SendsOnlyOneConfirmedRequest', async () => {
+  it('TakeAttendance_SaveAnywayInFlight_StaysOpenAndSendsOnlyOneConfirmedRequest', async () => {
     const { saved } = mockAttendanceApi({
       save: (_, attempt) => (attempt === 1 ? confirmation({ existingSessionIds: ['s0'] }) : new Promise<Response>(() => {})),
     })
@@ -310,10 +310,34 @@ describe('TakeAttendance', () => {
     await user.click(await saveButton())
     const dialog = await screen.findByRole('dialog', { name: 'Check before saving' })
     await user.click(within(dialog).getByRole('button', { name: 'Save anyway' }))
+    // A browser moves focus off the disabled button and the dialog's focus trap takes it back, so Escape reaches the
+    // dialog; jsdom leaves focus on the disabled button, whose keys user-event doesn't send, so it goes to the dialog here.
+    fireEvent.keyDown(dialog, { key: 'Escape' })
 
-    // The dialog closes on Save anyway, so the page's own Save button must refuse a second press while it is sent.
-    expect(await saveButton()).toBeDisabled()
+    // The dialog stays until the save is done, so it can't be closed, answered differently or sent twice meanwhile.
+    // Visible, not just present: a closing dialog stays in the page, faded out, until its exit transition ends.
+    expect(screen.getByRole('dialog', { name: 'Check before saving' })).toBeVisible()
+    expect(within(dialog).getByRole('button', { name: 'Go back' })).toBeDisabled()
+    expect(within(dialog).getByRole('button', { name: 'Save anyway' })).toBeDisabled()
     expect(saved.map(request => request.confirm)).toEqual([false, true])
+  })
+
+  it('TakeAttendance_SaveAnywayFails_ClosesTheCheckAndShowsTheServerMessage', async () => {
+    mockAttendanceApi({
+      save: (_, attempt) =>
+        attempt === 1 ? confirmation({ existingSessionIds: ['s0'] }) : problem(400, { title: 'Invalid tracker input.' }),
+    })
+
+    const { user } = renderAttendance()
+
+    await user.click(await screen.findByRole('checkbox', { name: 'Max Member' }))
+    await user.click(await saveButton())
+    const dialog = await screen.findByRole('dialog', { name: 'Check before saving' })
+    await user.click(within(dialog).getByRole('button', { name: 'Save anyway' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Invalid tracker input.')
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(screen.getByRole('checkbox', { name: 'Max Member' })).toBeChecked()
   })
 
   it('TakeAttendance_DateChangedToOneWithoutThem_DoesNotSaveRosterTicksNoLongerShown', async () => {

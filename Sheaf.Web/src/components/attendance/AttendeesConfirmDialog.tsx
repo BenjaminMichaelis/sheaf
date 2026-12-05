@@ -21,10 +21,7 @@ export default function AttendeesConfirmDialog({ attendees, saving, onSaveAnyway
       duplicates={attendees.confirmation?.duplicates ?? []}
       saving={saving}
       onUseExisting={attendees.chooseExisting}
-      onSaveAnyway={() => {
-        attendees.closeConfirmation()
-        onSaveAnyway()
-      }}
+      onSaveAnyway={onSaveAnyway}
       onClose={attendees.closeConfirmation}
     />
   )
