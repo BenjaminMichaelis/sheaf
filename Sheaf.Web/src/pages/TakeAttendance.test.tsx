@@ -1,5 +1,5 @@
 import { Route, Routes } from 'react-router-dom'
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import type { components } from '@/api/schema'
 import { clickTwiceInOneTick, confirmation, json, mockApi, problem, renderApp, signedInUser } from '@/test/renderApp'
