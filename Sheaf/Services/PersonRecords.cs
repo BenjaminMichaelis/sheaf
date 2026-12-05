@@ -126,7 +126,7 @@ internal static class PersonNameSearch
             .ToArrayAsync(ct);
         var groups = await CurrentGroupsAsync(db, actor, [.. rows.Select(m => m.Id).Distinct()], now, ct);
         return [.. rows.GroupBy(m => m.Index).Select(g => new SimilarPeopleResponse(g.Key,
-            [.. g.Select(m => new PersonLookupResponse(m.Id, m.LastName is null ? m.FirstName : $"{m.FirstName} {m.LastName}", m.HouseholdLabel,
+            [.. g.Select(m => new PersonLookupResponse(m.Id, Person.FullName(m.FirstName, m.LastName), m.HouseholdLabel,
                 GroupsOf(groups, m.Id), m.InHousehold))]))];
     }
 
