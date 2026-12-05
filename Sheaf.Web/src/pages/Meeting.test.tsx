@@ -2,7 +2,7 @@ import { Route, Routes } from 'react-router-dom'
 import { act, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import type { components } from '@/api/schema'
-import { confirmation, json, mockApi, problem, renderApp, signedInUser } from '@/test/renderApp'
+import { clickTwiceInOneTick, confirmation, json, mockApi, problem, renderApp, signedInUser } from '@/test/renderApp'
 import { formatDate } from '@/utils/dates'
 import GroupMeetings from './GroupMeetings'
 import Meeting from './Meeting'
@@ -64,13 +64,16 @@ function renderMeeting() {
   )
 }
 
-/** Opens the editor, takes Max off, saves, and presses Save anyway in the check the API asks for; returns the check. */
+/**
+ * Opens the editor, takes Max off, saves, and presses Save anyway in the check the API asks for; returns the check. Both
+ * buttons are double-clicked in one tick, so a test that counts the corrections sent also checks each sends once.
+ */
 async function pressSaveAnyway(user: ReturnType<typeof renderMeeting>['user']) {
   await user.click(await screen.findByRole('button', { name: 'Correct attendance' }))
   await user.click(screen.getByRole('checkbox', { name: 'Max Member' }))
-  await user.click(screen.getByRole('button', { name: 'Save correction' }))
+  clickTwiceInOneTick(screen.getByRole('button', { name: 'Save correction' }))
   const dialog = await screen.findByRole('dialog', { name: 'Check before saving' })
-  await user.click(within(dialog).getByRole('button', { name: 'Save anyway' }))
+  clickTwiceInOneTick(within(dialog).getByRole('button', { name: 'Save anyway' }))
 
   return dialog
 }
@@ -202,8 +205,8 @@ describe('Meeting', () => {
     const { user } = renderMeeting()
     const dialog = await pressSaveAnyway(user)
 
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Go back' })).toBeDisabled())
     expect(dialog).toBeVisible()
-    expect(within(dialog).getByRole('button', { name: 'Go back' })).toBeDisabled()
     expect(within(dialog).getByRole('button', { name: 'Save anyway' })).toBeDisabled()
     expect(corrections.map(correction => correction.request.confirm)).toEqual([false, true])
   })

@@ -2,7 +2,7 @@ import type { ReactElement } from 'react'
 import { MemoryRouter } from 'react-router-dom'
 import { SnackbarProvider } from 'notistack'
 import { QueryClientProvider } from '@tanstack/react-query'
-import { render } from '@testing-library/react'
+import { act, render } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { vi } from 'vitest'
 import type { components } from '@/api/schema'
@@ -39,6 +39,14 @@ type Handler = (request: Request) => Response | Promise<Response>
 
 export const json = <T,>(body: T, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
+
+/** Clicks `button` twice in one tick, before a re-render could disable it, as a fast double click can. */
+export function clickTwiceInOneTick(button: HTMLElement) {
+  act(() => {
+    button.click()
+    button.click()
+  })
+}
 
 /** A Problem Details answer, as the API sends refusals. */
 export const problem = (status: number, body: ProblemBody) =>

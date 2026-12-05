@@ -2,7 +2,7 @@ import { Route, Routes } from 'react-router-dom'
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import type { components } from '@/api/schema'
-import { confirmation, json, mockApi, problem, renderApp, signedInUser } from '@/test/renderApp'
+import { clickTwiceInOneTick, confirmation, json, mockApi, problem, renderApp, signedInUser } from '@/test/renderApp'
 import { churchDateOf } from '@/utils/dates'
 import TakeAttendance from './TakeAttendance'
 
@@ -300,12 +300,8 @@ describe('TakeAttendance', () => {
     await user.click(await screen.findByRole('checkbox', { name: 'Max Member' }))
     await user.click(await saveButton())
     const dialog = await screen.findByRole('dialog', { name: 'Check before saving' })
-    // Two clicks in the same tick, before a re-render could disable the button.
     const saveAnyway = within(dialog).getByRole('button', { name: 'Save anyway' })
-    act(() => {
-      saveAnyway.click()
-      saveAnyway.click()
-    })
+    clickTwiceInOneTick(saveAnyway)
     await waitFor(() => expect(saveAnyway).toBeDisabled())
     // In a browser, focus leaves the disabled button and the dialog's focus trap moves it to the dialog's wrapper, so
     // Escape still reaches the dialog. jsdom leaves focus on the disabled button, so the key is sent to the dialog here.
@@ -426,9 +422,9 @@ describe('TakeAttendance', () => {
     const { user } = renderAttendance()
 
     await user.click(await screen.findByRole('checkbox', { name: 'Max Member' }))
-    await user.click(await saveButton())
+    clickTwiceInOneTick(await saveButton())
 
-    // A disabled button can't be pressed again, so the meeting is sent once.
+    // Once disabled, the button can't be pressed again either.
     expect(await saveButton()).toBeDisabled()
     expect(saved).toHaveLength(1)
   })

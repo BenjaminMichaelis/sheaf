@@ -210,7 +210,7 @@ function CorrectMeeting({ churchId, groupId, meeting, onReloaded, onDone }: Corr
     },
   })
 
-  // Recording a meeting twice is the worst duplicate, since a confirmed save skips the same-day check.
+  // A second correction sent against the same version would be refused as changed elsewhere.
   const send = useSingleMutate(save)
 
   function closeAsNoLongerCorrectable() {
