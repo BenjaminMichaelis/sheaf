@@ -211,7 +211,7 @@ describe('Meeting', () => {
     expect(corrections.map(correction => correction.request.confirm)).toEqual([false, true])
   })
 
-  it('Meeting_SaveAnywayChangedElsewhere_ClosesTheCheckAndSaysSo', async () => {
+  it('Meeting_SaveAnywayChangedElsewhere_ClosesTheCheckSaysSoAndFocusesReload', async () => {
     mockMeetingApi([meeting()], request =>
       request.confirm ? problem(412, { title: 'The resource changed since it was read.' }) : confirmation({ existingSessionIds: ['s0'] }),
     )
@@ -221,6 +221,24 @@ describe('Meeting', () => {
 
     expect(await screen.findByText(/Someone changed this meeting since you opened it/)).toBeInTheDocument()
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    // Save correction can't be used until the meeting is reloaded, so focus goes to Reload.
+    expect(screen.getByRole('button', { name: 'Save correction' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Reload' })).toHaveFocus()
+  })
+
+  it('Meeting_GoBackFromTheCheck_FocusesSaveCorrection', async () => {
+    const corrections = mockMeetingApi([meeting()], () => confirmation({ existingSessionIds: ['s0'] }))
+
+    const { user } = renderMeeting()
+    await user.click(await screen.findByRole('button', { name: 'Correct attendance' }))
+    await user.click(screen.getByRole('checkbox', { name: 'Max Member' }))
+    await user.click(screen.getByRole('button', { name: 'Save correction' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Check before saving' })
+    await user.click(within(dialog).getByRole('button', { name: 'Go back' }))
+
+    await waitFor(() => expect(dialog).not.toBeInTheDocument())
+    expect(screen.getByRole('button', { name: 'Save correction' })).toHaveFocus()
+    expect(corrections.map(correction => correction.request.confirm)).toEqual([false])
   })
 
   it('Meeting_SearchFindsSomeoneAlreadyChosen_ListsThemOnce', async () => {

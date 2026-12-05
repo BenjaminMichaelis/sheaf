@@ -172,7 +172,7 @@ function MeetingForm({ churchId, group, timeZoneId }: { churchId: string; group:
       <AttendeesConfirmDialog
         attendees={attendees}
         saving={save.isPending}
-        returnFocusTo={saveButton}
+        onClosed={() => saveButton.current?.focus()}
         onSaveAnyway={() => send({ confirm: true, people: attendees.newPeople })}
       />
     </Container>

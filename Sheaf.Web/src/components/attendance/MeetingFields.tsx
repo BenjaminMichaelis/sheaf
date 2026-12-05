@@ -21,7 +21,7 @@ export function DescriptionField({ value, onChange }: { value: string; onChange:
 }
 
 interface SaveBarProps {
-  /** The save button, which takes focus back when the "Check before saving" dialog closes. */
+  /** The save button, so the page can move focus back to it. */
   ref?: Ref<HTMLButtonElement>
   label: string
   /** How many are marked present, announced as it changes. */

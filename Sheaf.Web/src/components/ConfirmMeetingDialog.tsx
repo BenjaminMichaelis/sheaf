@@ -1,4 +1,3 @@
-import type { RefObject } from 'react'
 import Alert from '@mui/material/Alert'
 import Button from '@mui/material/Button'
 import Dialog from '@mui/material/Dialog'
@@ -32,10 +31,11 @@ interface ConfirmMeetingDialogProps {
   /** Whether the confirmed save is under way; the dialog stays open, and can't be closed, until it is done. */
   saving: boolean
   /**
-   * Takes focus once the dialog has closed. MUI would return it as the dialog starts closing, but after a confirmed save
-   * fails the dialog closes while this is still disabled for the save, and a disabled button can't take focus.
+   * Called once the dialog has finished closing, to move focus back to the page. MUI's own focus return happens as the
+   * dialog starts closing, when after a failed confirmed save the button that opened it is still disabled for the save,
+   * and a disabled button can't take focus.
    */
-  returnFocusTo: RefObject<HTMLElement | null>
+  onClosed: () => void
   onUseExisting: (duplicate: PossibleDuplicate, person: PersonMatch) => void
   onSaveAnyway: () => void
   onClose: () => void
@@ -51,7 +51,7 @@ export default function ConfirmMeetingDialog({
   sameDay,
   duplicates,
   saving,
-  returnFocusTo,
+  onClosed,
   onUseExisting,
   onSaveAnyway,
   onClose,
@@ -63,7 +63,7 @@ export default function ConfirmMeetingDialog({
       fullWidth
       maxWidth="sm"
       disableRestoreFocus
-      slotProps={{ transition: { onExited: () => returnFocusTo.current?.focus() } }}
+      slotProps={{ transition: { onExited: onClosed } }}
     >
       <DialogTitle>Check before saving</DialogTitle>
       <DialogContent>
