@@ -22,17 +22,17 @@ internal sealed class ChurchSessions(
 {
     /// <summary>The account, its churches, and the church this request acts in.</summary>
     public Task<UserInfo> UserInfoAsync(ApplicationUser user, CancellationToken cancellationToken) =>
-        UserInfoAsync(user, selection: null, cancellationToken);
+        BuildUserInfoAsync(user, selection: null, cancellationToken);
 
     /// <summary>
     /// Moves the session to <paramref name="selection"/>, which the caller has just checked (a church switch, or an
     /// accepted invitation). The cookie carries the account's current security stamp, so a stamp rotated in this request
-    /// doesn't end the session it re-issues. The endpoint needs <see cref="ChurchSwitchEndpointMetadata"/>, so sliding
-    /// renewal doesn't overwrite the new cookie.
+    /// doesn't end the session it re-issues. The endpoint needs <see cref="ChurchSwitchEndpointMetadata"/> so a switch it
+    /// refuses doesn't renew the old cookie; a switch that succeeds signs in, and the cookie handler never renews over that.
     /// </summary>
     public async Task<UserInfo> SwitchToChurchAsync(ApplicationUser user, ChurchSelection selection, CancellationToken cancellationToken)
     {
-        UserInfo info = await UserInfoAsync(user, selection, cancellationToken);
+        UserInfo info = await BuildUserInfoAsync(user, selection, cancellationToken);
         principalFactory.SwitchSelection = selection;
         try
         {
@@ -71,7 +71,7 @@ internal sealed class ChurchSessions(
     /// The account as <see cref="UserInfoAsync(ApplicationUser, CancellationToken)"/> describes it, but with
     /// <paramref name="selection"/>, when given, as the current church and role instead of the request's.
     /// </summary>
-    private async Task<UserInfo> UserInfoAsync(ApplicationUser user, ChurchSelection? selection, CancellationToken cancellationToken)
+    private async Task<UserInfo> BuildUserInfoAsync(ApplicationUser user, ChurchSelection? selection, CancellationToken cancellationToken)
     {
         IReadOnlyList<ChurchInfo> churches = await churchAccess.GetChurchesForUserAsync(user, cancellationToken);
         Guid? currentChurchId = selection?.ChurchId ?? currentChurch.ChurchId;
