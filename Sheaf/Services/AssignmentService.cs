@@ -30,7 +30,7 @@ public sealed class AssignmentService(ApplicationDbContext db, TrackerScope scop
         assignments.Join(db.People, a => a.PersonId, p => p.Id, (a, p) => new { Assignment = a, Person = p })
             .OrderBy(x => x.Assignment.StartsAt).ThenBy(x => x.Assignment.Id)
             .Select(x => new AssignmentResponse(x.Assignment.Id, x.Assignment.PersonId,
-                x.Person.FirstName + (x.Person.LastName == null ? string.Empty : " " + x.Person.LastName),
+                Person.FullName(x.Person.FirstName, x.Person.LastName),
                 x.Assignment.Role, x.Assignment.StartsAt, x.Assignment.EndsAt));
 
     private static AssignmentResponse Response(GroupAssignment a, string personName) =>
@@ -39,7 +39,7 @@ public sealed class AssignmentService(ApplicationDbContext db, TrackerScope scop
     /// <summary>The person's name, read before a write so its response needs no second query; null when there is no such person.</summary>
     private Task<string?> NameAsync(Guid personId, CancellationToken ct) =>
         db.People.Where(p => p.Id == personId)
-            .Select(p => p.FirstName + (p.LastName == null ? string.Empty : " " + p.LastName))
+            .Select(p => Person.FullName(p.FirstName, p.LastName))
             .SingleOrDefaultAsync(ct);
 
     /// <summary>Leader writes are already limited to managers on their endpoints; Member writes need the group permission.</summary>

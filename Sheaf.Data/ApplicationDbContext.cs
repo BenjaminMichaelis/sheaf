@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.DataProtection.EntityFrameworkCore;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Query.SqlExpressions;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 
 namespace Sheaf.Data;
@@ -97,6 +98,20 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser>, Tenancy.
                 .OnDelete(DeleteBehavior.Restrict).IsRequired();
             entity.ToTable(table => table.HasCheckConstraint("CK_GroupTypes_Name", "TRIM([Name]) <> ''"));
         });
+
+        // One definition of a person's name for C# and SQL. When its arguments can be translated, EF emits this SQL instead of
+        // calling the method (https://learn.microsoft.com/ef/core/querying/user-defined-function-mapping#mapping-a-method-to-a-custom-sql).
+        // CONCAT_WS ignores NULL arguments, so a person with no last name gets no trailing space
+        // (https://learn.microsoft.com/sql/t-sql/functions/concat-ws-transact-sql). Its result can be longer than either column,
+        // so, like EF's own CONCAT_WS translation of string.Join, it is typed nvarchar(max).
+        builder.HasDbFunction(() => Person.FullName(string.Empty, null))
+            .HasTranslation(args => new SqlFunctionExpression(
+                "CONCAT_WS",
+                [new SqlConstantExpression(" ", args[0].TypeMapping), args[0], args[1]],
+                nullable: false,
+                argumentsPropagateNullability: [false, false, false],
+                typeof(string),
+                args[0].TypeMapping?.WithStoreTypeAndSize("nvarchar(max)", null)));
 
         builder.Entity<Person>(entity =>
         {

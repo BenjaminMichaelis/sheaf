@@ -209,7 +209,7 @@ internal sealed class InvitationService(
         from inviter in inviters.DefaultIfEmpty()
         join revoker in db.Users on i.RevokedByUserId equals revoker.Id into revokers
         from revoker in revokers.DefaultIfEmpty()
-        select new InvitationRow(i, p.FirstName + (p.LastName == null ? string.Empty : " " + p.LastName),
+        select new InvitationRow(i, Person.FullName(p.FirstName, p.LastName),
             inviter == null ? null : inviter.FirstName + " " + inviter.LastName,
             revoker == null ? null : revoker.FirstName + " " + revoker.LastName);
 

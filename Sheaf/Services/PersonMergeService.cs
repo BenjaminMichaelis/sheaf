@@ -72,10 +72,10 @@ public sealed class PersonMergeService(ApplicationDbContext db, TrackerScope sco
             orderby a.FirstName, a.LastName, a.Id, b.Id
             select new
             {
-                Person = new DuplicatePersonResponse(a.Id, a.FirstName + (a.LastName == null ? string.Empty : " " + a.LastName),
+                Person = new DuplicatePersonResponse(a.Id, Person.FullName(a.FirstName, a.LastName),
                     a.Email, a.Phone, db.Households.Where(h => h.Id == a.HouseholdId).Select(h => h.Label).FirstOrDefault(),
                     a.UserId != null, a.CreatedAt),
-                Other = new DuplicatePersonResponse(b.Id, b.FirstName + (b.LastName == null ? string.Empty : " " + b.LastName),
+                Other = new DuplicatePersonResponse(b.Id, Person.FullName(b.FirstName, b.LastName),
                     b.Email, b.Phone, db.Households.Where(h => h.Id == b.HouseholdId).Select(h => h.Label).FirstOrDefault(),
                     b.UserId != null, b.CreatedAt),
                 m.Name,

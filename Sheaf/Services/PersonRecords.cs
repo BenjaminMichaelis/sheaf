@@ -49,7 +49,7 @@ internal static class PersonNameSearch
     public static IQueryable<Person> MatchingName(this IQueryable<Person> people, string term) =>
         term.Length < PeopleService.LookupContainsLength
             ? people.Where(p => p.FirstName.StartsWith(term) || (p.LastName != null && p.LastName.StartsWith(term)))
-            : people.Where(p => (p.FirstName + (p.LastName == null ? string.Empty : " " + p.LastName)).Contains(term));
+            : people.Where(p => Person.FullName(p.FirstName, p.LastName).Contains(term));
 
     /// <summary>
     /// The first <see cref="PeopleService.LookupMaxResults"/> matches in name order, with their household label and,
@@ -61,7 +61,7 @@ internal static class PersonNameSearch
             .Select(p => new
             {
                 p.Id,
-                Name = p.FirstName + (p.LastName == null ? string.Empty : " " + p.LastName),
+                Name = Person.FullName(p.FirstName, p.LastName),
                 HouseholdLabel = db.Households.Where(h => h.Id == p.HouseholdId).Select(h => h.Label).FirstOrDefault(),
                 InHousehold = p.HouseholdId != null
             })
@@ -126,7 +126,7 @@ internal static class PersonNameSearch
             .ToArrayAsync(ct);
         var groups = await CurrentGroupsAsync(db, actor, [.. rows.Select(m => m.Id).Distinct()], now, ct);
         return [.. rows.GroupBy(m => m.Index).Select(g => new SimilarPeopleResponse(g.Key,
-            [.. g.Select(m => new PersonLookupResponse(m.Id, m.LastName is null ? m.FirstName : $"{m.FirstName} {m.LastName}", m.HouseholdLabel,
+            [.. g.Select(m => new PersonLookupResponse(m.Id, Person.FullName(m.FirstName, m.LastName), m.HouseholdLabel,
                 GroupsOf(groups, m.Id), m.InHousehold))]))];
     }
 
