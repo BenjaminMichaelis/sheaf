@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Security.Claims;
 
 using Microsoft.AspNetCore.Identity;
@@ -21,18 +22,31 @@ internal sealed class ChurchSessions(
     ICurrentChurch currentChurch)
 {
     /// <summary>The account, its churches, and the church this request acts in.</summary>
-    public Task<UserInfo> UserInfoAsync(ApplicationUser user, CancellationToken cancellationToken) =>
-        BuildUserInfoAsync(user, selection: null, cancellationToken);
+    public async Task<UserInfo> UserInfoAsync(ApplicationUser user, CancellationToken cancellationToken)
+    {
+        IReadOnlyList<ChurchInfo> churches = await churchAccess.GetChurchesForUserAsync(user, cancellationToken);
+        return new UserInfo
+        {
+            UserId = user.Id,
+            UserName = user.UserName ?? "",
+            Email = user.Email ?? "",
+            FirstName = user.FirstName,
+            LastName = user.LastName,
+            IsAuthenticated = true,
+            Churches = churches,
+            CurrentChurch = churches.SingleOrDefault(church => church.ChurchId == currentChurch.ChurchId)
+        };
+    }
 
     /// <summary>
-    /// Moves the session to <paramref name="selection"/>, which the caller has just checked (a church switch, or an
-    /// accepted invitation). The cookie carries the account's current security stamp, so a stamp rotated in this request
+    /// Moves the session to <paramref name="selection"/>, which the caller has just checked and made the request's church
+    /// (a church switch, or an accepted invitation). The cookie carries the account's current security stamp, so a stamp rotated in this request
     /// doesn't end the session it re-issues. The endpoint needs <see cref="ChurchSwitchEndpointMetadata"/> so a switch it
     /// refuses doesn't renew the old cookie; a switch that succeeds signs in, and the cookie handler never renews over that.
     /// </summary>
     public async Task<UserInfo> SwitchToChurchAsync(ApplicationUser user, ChurchSelection selection, CancellationToken cancellationToken)
     {
-        UserInfo info = await BuildUserInfoAsync(user, selection, cancellationToken);
+        Debug.Assert(currentChurch.ChurchId == selection.ChurchId, "The caller makes the selection the request's church first.");
         principalFactory.SwitchSelection = selection;
         try
         {
@@ -43,7 +57,7 @@ internal sealed class ChurchSessions(
             principalFactory.SwitchSelection = null;
         }
 
-        return info;
+        return await UserInfoAsync(user, cancellationToken);
     }
 
     /// <summary>
@@ -65,32 +79,5 @@ internal sealed class ChurchSessions(
         }
 
         return await UserInfoAsync(user, cancellationToken);
-    }
-
-    /// <summary>
-    /// The account as <see cref="UserInfoAsync(ApplicationUser, CancellationToken)"/> describes it, but with
-    /// <paramref name="selection"/>, when given, as the current church and role instead of the request's.
-    /// </summary>
-    private async Task<UserInfo> BuildUserInfoAsync(ApplicationUser user, ChurchSelection? selection, CancellationToken cancellationToken)
-    {
-        IReadOnlyList<ChurchInfo> churches = await churchAccess.GetChurchesForUserAsync(user, cancellationToken);
-        Guid? currentChurchId = selection?.ChurchId ?? currentChurch.ChurchId;
-        ChurchInfo? current = churches.SingleOrDefault(church => church.ChurchId == currentChurchId);
-        if (current is not null && selection is not null)
-        {
-            current = current with { Role = selection.Role };
-        }
-
-        return new UserInfo
-        {
-            UserId = user.Id,
-            UserName = user.UserName ?? "",
-            Email = user.Email ?? "",
-            FirstName = user.FirstName,
-            LastName = user.LastName,
-            IsAuthenticated = true,
-            Churches = churches,
-            CurrentChurch = current
-        };
     }
 }

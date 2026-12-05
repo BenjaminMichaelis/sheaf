@@ -4,7 +4,6 @@ using System.Net.Http.Json;
 using System.Security.Claims;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using System.Text.RegularExpressions;
 
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
@@ -739,10 +738,9 @@ public class ChurchSessionTests : ChurchApiTestBase
         {
             await Assert.That(started.StatusCode).IsEqualTo(HttpStatusCode.Accepted);
         }
-        string code = Regex.Match(_outbox.Single(newEmail).Body, @"\b\d{6}\b").Value;
 
         using HttpResponseMessage confirmed = await PostWithCookieAsync(client, churchCookie, "/api/auth/email/confirm",
-            new ConfirmEmailChangeRequest(newEmail, code));
+            new ConfirmEmailChangeRequest(newEmail, _outbox.LatestCode(newEmail)));
         UserInfo info = await ReadUserAsync(confirmed);
         string renewedCookie = ReadCookie(confirmed);
 
