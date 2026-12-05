@@ -2,6 +2,7 @@ using Azure.Monitor.OpenTelemetry.AspNetCore;
 
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Logging;
@@ -20,6 +21,8 @@ public static class Extensions
 {
     private const string HealthEndpointPath = "/health";
     private const string AlivenessEndpointPath = "/alive";
+    /// <summary>The port the platform's health probes use, which the ingress doesn't route to (Infra container_app).</summary>
+    public const string HealthPortKey = "HEALTH_PORT";
 
     extension<TBuilder>(TBuilder builder) where TBuilder : IHostApplicationBuilder
     {
@@ -116,17 +119,26 @@ public static class Extensions
     {
         public WebApplication MapDefaultEndpoints()
         {
-            // Adding health checks endpoints to applications in non-development environments has security implications.
-            // See https://aka.ms/dotnet/aspire/healthchecks for details.
-
             // All health checks must pass for app to be considered ready to accept traffic after starting
-            app.MapHealthChecks(HealthEndpointPath).AllowAnonymous();
-
+            HealthCheckOptions health = new();
             // Only health checks tagged with the "live" tag must pass for app to be considered alive
-            app.MapHealthChecks(AlivenessEndpointPath, new HealthCheckOptions
+            HealthCheckOptions alive = new() { Predicate = r => r.Tags.Contains("live") };
+
+            // Exposing health checks publicly has security implications (https://aka.ms/dotnet/aspire/healthchecks):
+            // /health queries the database. Deployed, the platform probes a separate port (HEALTH_PORT) that the
+            // ingress doesn't route to, so the checks answer only connections to that port. The port overload checks
+            // HttpContext.Connection.LocalPort rather than the Host header, which a client can set
+            // (https://learn.microsoft.com/aspnet/core/host-and-deploy/health-checks#filter-by-port).
+            if (app.Configuration.GetValue<int?>(HealthPortKey) is { } healthPort)
             {
-                Predicate = r => r.Tags.Contains("live")
-            }).AllowAnonymous();
+                app.UseHealthChecks(HealthEndpointPath, healthPort, health);
+                app.UseHealthChecks(AlivenessEndpointPath, healthPort, alive);
+            }
+            else
+            {
+                app.MapHealthChecks(HealthEndpointPath, health).AllowAnonymous();
+                app.MapHealthChecks(AlivenessEndpointPath, alive).AllowAnonymous();
+            }
 
             return app;
         }

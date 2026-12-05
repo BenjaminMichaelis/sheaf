@@ -13,6 +13,7 @@ using Microsoft.OpenApi;
 
 using Scalar.AspNetCore;
 
+using Sheaf;
 using Sheaf.Authentication;
 using Sheaf.Authorization;
 using Sheaf.Core;
@@ -37,6 +38,7 @@ if (isOpenApiGeneration && builder.Configuration.GetConnectionString("Database")
 }
 
 builder.AddDatabase();
+builder.AddDatabaseDiagnostics();
 IDataProtectionBuilder dataProtectionBuilder = builder.Services.AddDataProtection()
     .SetApplicationName("Sheaf")
     .PersistKeysToDbContext<ApplicationDbContext>();

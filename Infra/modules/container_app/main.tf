@@ -94,10 +94,12 @@ resource "azurerm_container_app" "app" {
         interval_seconds = 10
       }
 
+      # /health includes the database check, which the app bounds at 5 seconds; give the probe longer than that.
       startup_probe {
         path                    = "/health"
         port                    = 8081
         transport               = "HTTP"
+        timeout                 = 10
         interval_seconds        = 5
         failure_count_threshold = 15 # 5 * 15 = 75 seconds
       }

@@ -66,7 +66,8 @@ var backendMigrations = backend
         "Sheaf.Data.ApplicationDbContext")
     .WithMigrationsProject("../Sheaf.Data/Sheaf.Data.csproj")
     .RunDatabaseUpdateOnStart()
-    .WithReference(db)
+    // The migrations run with the backend as EF's startup project, which reads ConnectionStrings__Database.
+    .WithReference(db, ConnectionStrings.DatabaseKey)
     .PublishAsMigrationScript()
     .PublishAsMigrationBundle(publishContainer: true);
 
@@ -79,17 +80,10 @@ if (!builder.ExecutionContext.IsPublishMode)
 
     backend.WithEnvironment("ASPNETCORE_ENVIRONMENT", "Development");
     backend.WithEnvironment("DOTNET_ENVIRONMENT", "Development");
+    // Set explicitly rather than with WithReference(db, ConnectionStrings.DatabaseKey): on this AddDotnetProject
+    // resource (Aspire 17.0.0) that left the backend without ConnectionStrings__Database and it failed to start,
+    // while the same call works on the migrations resource above.
     backend.WithEnvironment(async context =>
-    {
-        context.EnvironmentVariables[$"ConnectionStrings__{ConnectionStrings.DatabaseKey}"] =
-            await db.Resource.GetConnectionStringAsync(context.CancellationToken)
-            ?? throw new InvalidOperationException($"Connection string '{ConnectionStrings.DatabaseKey}' could not be resolved.");
-    });
-
-    // RunDatabaseUpdateOnStart uses the backend project as the EF startup project, which reads
-    // ConnectionStrings__Database. WithReference(db) injects ConnectionStrings__Sheaf-db
-    // (keyed by resource name), so we also inject the expected key explicitly.
-    backendMigrations.WithEnvironment(async context =>
     {
         context.EnvironmentVariables[$"ConnectionStrings__{ConnectionStrings.DatabaseKey}"] =
             await db.Resource.GetConnectionStringAsync(context.CancellationToken)
