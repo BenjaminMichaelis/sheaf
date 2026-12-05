@@ -109,7 +109,11 @@ internal sealed class InvitationService(
                 db.ChangeTracker.Clear();
                 // Checked here, not before the transaction, so a merge that commits first is seen: the merge closes the
                 // duplicate's open invitations, so one added after it would stay open on a record no one can accept.
-                await RequireInvitableAsync(personId, cancellation);
+                Person person = await RequireInvitableAsync(personId, cancellation);
+                // A merge still in flight isn't seen by that read under read-committed snapshot (Azure SQL's default), and
+                // writes no row this does. Changing the Person's version, which the merge checks and changes too, makes
+                // whichever of the two saves second fail instead of both committing.
+                person.Version = Guid.NewGuid();
                 foreach (ChurchInvitation open in await db.ChurchInvitations.Where(i => i.PersonId == personId && i.IsOpen).ToArrayAsync(cancellation))
                     open.Close(now, actor.UserId);
                 await SaveAsync(cancellation);
@@ -119,11 +123,10 @@ internal sealed class InvitationService(
             cancellation => db.ChurchInvitations.AsNoTracking().AnyAsync(i => i.Id == invitation.Id, cancellation),
             ct);
 
+        InvitationResponse response = await GetAsync(invitation.Id, ct);
         string churchName = await db.Churches.Where(c => c.Id == actor.ChurchId).Select(c => c.Name).SingleAsync(ct);
-        string? inviterName = InvitationRow.Name(await db.Users.Where(u => u.Id == actor.UserId)
-            .Select(u => u.FirstName + " " + u.LastName).SingleAsync(ct));
-        await emails.SendAsync(invitation, token, churchName, inviterName ?? "An administrator", ct);
-        return await GetAsync(invitation.Id, ct);
+        await emails.SendAsync(invitation, token, churchName, response.InvitedByName ?? "An administrator", ct);
+        return response;
     }
 
     public async Task<PagedResponse<InvitationResponse>> ListAsync(Guid? personId, PageRequest page, CancellationToken ct)
@@ -159,10 +162,9 @@ internal sealed class InvitationService(
     }
 
     /// <summary>Refuses a Person that is missing, merged into another record, or inactive.</summary>
-    private async Task RequireInvitableAsync(Guid personId, CancellationToken ct)
+    private async Task<Person> RequireInvitableAsync(Guid personId, CancellationToken ct)
     {
-        var person = await db.People.Where(p => p.Id == personId).Select(p => new { p.MergedIntoId, p.IsActive }).SingleOrDefaultAsync(ct)
-            ?? throw TrackerRules.Missing();
+        Person person = await db.People.SingleOrDefaultAsync(p => p.Id == personId, ct) ?? throw TrackerRules.Missing();
         if (person.MergedIntoId is not null)
         {
             throw new TrackerException(TrackerFailure.Conflict, type: InvitationProblems.PersonMergedType,
@@ -173,6 +175,7 @@ internal sealed class InvitationService(
             throw new TrackerException(TrackerFailure.Conflict, type: InvitationProblems.PersonInactiveType,
                 title: "This person is inactive.", detail: "Make them active before inviting them.");
         }
+        return person;
     }
 
     private async Task<ChurchActor> ActorAsync(CancellationToken ct) =>
@@ -184,7 +187,7 @@ internal sealed class InvitationService(
         return row.ToResponse(time.GetUtcNow());
     }
 
-    /// <summary>Saves, turning a lost race (a concurrent accept or revoke, or a second invite for the person) into 409.</summary>
+    /// <summary>Saves, turning a lost race (a concurrent accept, revoke, merge or edit of the person, or a second invite for them) into 409.</summary>
     private async Task SaveAsync(CancellationToken ct)
     {
         try
@@ -218,6 +221,6 @@ internal sealed class InvitationService(
             Name(RevokedByName));
 
         // Accounts made before names existed have blank ones.
-        internal static string? Name(string? name) => string.IsNullOrWhiteSpace(name) ? null : name.Trim();
+        private static string? Name(string? name) => string.IsNullOrWhiteSpace(name) ? null : name.Trim();
     }
 }

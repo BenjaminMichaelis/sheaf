@@ -13,7 +13,7 @@ import MenuItem from '@mui/material/MenuItem'
 import TextField from '@mui/material/TextField'
 import { grantableRoles, type ChurchRole } from '@/auth/permissions'
 import { errorText } from '@/services/apiClient'
-import { invitationsKey, invitePerson } from '@/services/churchQueries'
+import { invitationsKey, invitePerson, personQuery } from '@/services/churchQueries'
 
 interface InviteDialogProps {
   churchId: string
@@ -40,7 +40,12 @@ export default function InviteDialog({ churchId, ownRole, person, onClose }: Inv
       onClose()
     },
     // A refusal, such as another Admin inviting at the same moment, can also mean the shown invitation is out of date.
-    onSettled: () => queryClient.invalidateQueries({ queryKey: invitationsKey(churchId) }),
+    // Inviting also changes the person's version, so the profile is reloaded before anyone saves an edit to it.
+    onSettled: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: invitationsKey(churchId) }),
+        queryClient.invalidateQueries({ queryKey: personQuery(churchId, person.id).queryKey }),
+      ]),
   })
 
   return (

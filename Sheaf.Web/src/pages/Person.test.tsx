@@ -67,6 +67,21 @@ function mockPersonApi({ role = 'Leader', reads = [max()], update = () => json(m
       return next instanceof Function ? next() : json(next)
     },
     'GET /api/church/invitations': () => json({ items: [], nextOffset: null }),
+    'POST /api/church/people/p-max/invitations': () =>
+      json({
+        id: 'i-1',
+        personId: 'p-max',
+        personName: 'Max Member',
+        email: 'max@example.com',
+        role: 'Leader',
+        status: 'Pending',
+        invitedAt: '2026-11-20T15:00:00Z',
+        invitedByName: 'Ada Admin',
+        expiresAt: '2026-11-27T15:00:00Z',
+        acceptedAt: null,
+        revokedAt: null,
+        revokedByName: null,
+      }),
     'GET /api/church/people/p-max/groups': () => {
       historyRequests.push('groups')
 
@@ -356,6 +371,21 @@ describe('Person', () => {
 
     expect(await screen.findByRole('button', { name: 'Invite' })).toBeInTheDocument()
     expect(screen.getByText("Max Member hasn't been invited to use Sheaf.")).toBeInTheDocument()
+  })
+
+  it('Person_EditAfterInviting_SavesAgainstTheVersionTheInvitationLeft', async () => {
+    // Inviting changes the person's version on the server; the page shows the reloaded profile.
+    const { updates } = mockPersonApi({ role: 'Admin', reads: [max(), max({ phone: '555-0199', version: 'v2' })] })
+    const { user } = renderPerson()
+
+    await user.click(await screen.findByRole('button', { name: 'Invite' }))
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Send invitation' }))
+    expect(await screen.findByText('555-0199')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Edit details' }))
+    await user.click(screen.getByRole('button', { name: 'Save details' }))
+
+    expect(await screen.findByText('Details saved.')).toBeInTheDocument()
+    expect(updates.map(update => update.ifMatch)).toEqual(['"v2"'])
   })
 
   it('Person_Staff_DoesNotOfferInviting', async () => {

@@ -60,16 +60,11 @@ export default function AcceptInvitation() {
       navigate('/', { replace: true })
     },
     onError: error => {
-      if (!(error instanceof ApiError)) return
-
-      if (FINAL_PROBLEMS.has(error.problem?.type ?? '')) {
-        releaseInvitationLink()
-        // The shown preview may still say Pending; reloading it replaces the Accept button with why it can't be used.
-        void queryClient.invalidateQueries({ queryKey: previewKey(link) })
-      }
+      // The shown preview may still say Pending; reloading it replaces the Accept button with why it can't be used.
+      if (isFinal(error)) void queryClient.invalidateQueries({ queryKey: previewKey(link) })
 
       // The session ended (for example, the password changed elsewhere), so the page shows signing in again.
-      if (error.status === 401) void refreshUser()
+      if (error instanceof ApiError && error.status === 401) void refreshUser()
     },
   })
 
@@ -79,18 +74,19 @@ export default function AcceptInvitation() {
     queryFn: link === null || accept.isPending || accept.isSuccess ? skipToken : () => previewInvitation(link),
   })
 
-  // A link that can't be used any more shouldn't bring the person back here after their next sign-in. That includes an
-  // accepted one: whoever accepted it already has the church, and anyone else can't use it. The page keeps the link it
-  // read, so its button still works. A link the API can't read (400) or doesn't know (404) won't work later either.
-  const status = preview.data?.status
+  // A link the API can't read (400) or doesn't know (404) won't work later either.
   const invalidLink = preview.error instanceof ApiError && (preview.error.status === 404 || preview.error.status === 400)
-  useEffect(() => {
-    if (invalidLink || status === 'Expired' || status === 'Revoked' || status === 'Accepted') releaseInvitationLink()
-  }, [invalidLink, status])
-
   // Some refusals leave the invitation Pending (its Person was made inactive, say), so the preview alone would keep
   // offering an Accept that can only fail the same way.
-  const refused = accept.error instanceof ApiError && FINAL_PROBLEMS.has(accept.error.problem?.type ?? '')
+  const refused = isFinal(accept.error)
+  const status = preview.data?.status
+  // A link that can't be used any more shouldn't bring the person back here after their next sign-in. That includes an
+  // accepted one: whoever accepted it already has the church, and anyone else can't use it. The page keeps the link it
+  // read, so its button still works.
+  const spent = invalidLink || refused || status === 'Expired' || status === 'Revoked' || status === 'Accepted'
+  useEffect(() => {
+    if (spent) releaseInvitationLink()
+  }, [spent])
 
   return (
     <Box sx={{ maxWidth: 480, mx: 'auto', mt: 4 }}>
@@ -211,6 +207,11 @@ function Choice({ preview, signedInEmail, accepting, refused, onAccept, onSignIn
       Accept invitation
     </Button>
   )
+}
+
+/** Whether accepting was refused for a reason trying again won't change. */
+function isFinal(error: Error | null) {
+  return error instanceof ApiError && FINAL_PROBLEMS.has(error.problem?.type ?? '')
 }
 
 /** The preview's query key; it holds the link, so each link has its own cached preview. */

@@ -40,7 +40,10 @@ public partial class InvitationTests : ChurchApiTestBase
 
     private readonly BeforeTransactionCommand _beforeTransactionCommand = new();
 
-    protected override void ConfigureDatabase(DbContextOptionsBuilder options) => options.AddInterceptors(_beforeTransactionCommand);
+    private readonly BeforeSave _beforeSave = new();
+
+    protected override void ConfigureDatabase(DbContextOptionsBuilder options) =>
+        options.AddInterceptors(_beforeTransactionCommand, _beforeSave);
 
     [Test]
     public async Task InvitePerson_Admin_EmailsLinkWithChurchAndRoleButNothingAboutThePerson()
@@ -95,7 +98,7 @@ public partial class InvitationTests : ChurchApiTestBase
     }
 
     [Test]
-    public async Task InvitePerson_PersonMergedAfterTheCheckBeforeSaving_ConflictAndLeavesNoOpenInvitation()
+    public async Task InvitePerson_PersonMergedJustBeforeTheCheck_ConflictAndLeavesNoOpenInvitation()
     {
         Fixture f = await CreateFixtureAsync();
         Person survivor = await AddPersonAsync(f, "Rae", "Race");
@@ -107,6 +110,24 @@ public partial class InvitationTests : ChurchApiTestBase
             $"/people/{duplicate.Id}/invitations", new InvitationRequest(NewEmail(), ChurchMembershipRole.Leader));
 
         await AssertProblemAsync(response, HttpStatusCode.Conflict, InvitationProblems.PersonMergedType);
+        await Assert.That(_outbox.Messages).IsEmpty();
+        await Assert.That(await ListAsync(f, duplicate.Id)).IsEmpty();
+    }
+
+    [Test]
+    public async Task InvitePerson_PersonMergedAfterTheCheckPassed_ConflictAndLeavesNoOpenInvitation()
+    {
+        Fixture f = await CreateFixtureAsync();
+        Person survivor = await AddPersonAsync(f, "Ray", "Race");
+        Person duplicate = await AddPersonAsync(f, "Ray", "Race");
+        // The invitation has found the person active and unmerged; another Admin's merge commits before it saves, as one
+        // still in flight during the check would under read-committed snapshot.
+        _beforeSave.Run = () => MergeAsync(f, survivor, duplicate);
+
+        using HttpResponseMessage response = await TrackerRequestAsync(f.Client, f.Cookie, f.ChurchId, HttpMethod.Post,
+            $"/people/{duplicate.Id}/invitations", new InvitationRequest(NewEmail(), ChurchMembershipRole.Leader));
+
+        await AssertProblemAsync(response, HttpStatusCode.Conflict, InvitationProblems.ChangedType);
         await Assert.That(_outbox.Messages).IsEmpty();
         await Assert.That(await ListAsync(f, duplicate.Id)).IsEmpty();
     }
@@ -666,11 +687,20 @@ public partial class InvitationTests : ChurchApiTestBase
         return (await TrackerReadAsync<PagedResponse<InvitationResponse>>(response)).Items;
     }
 
+    /// <summary>Merges as an Admin who has just loaded both records, so their versions are current.</summary>
     private static async Task MergeAsync(Fixture f, Person survivor, Person duplicate)
     {
+        Guid survivorVersion = (await GetPersonAsync(f, survivor.Id)).Version;
+        Guid duplicateVersion = (await GetPersonAsync(f, duplicate.Id)).Version;
         using HttpResponseMessage response = await TrackerRequestAsync(f.Client, f.Cookie, f.ChurchId, HttpMethod.Post,
-            $"/people/{survivor.Id}/merge", new PersonMergeRequest(duplicate.Id, duplicate.Version), survivor.Version);
+            $"/people/{survivor.Id}/merge", new PersonMergeRequest(duplicate.Id, duplicateVersion), survivorVersion);
         await TrackerReadAsync<PersonResponse>(response);
+    }
+
+    private static async Task<PersonResponse> GetPersonAsync(Fixture f, Guid personId)
+    {
+        using HttpResponseMessage response = await TrackerRequestAsync(f.Client, f.Cookie, f.ChurchId, HttpMethod.Get, $"/people/{personId}");
+        return await TrackerReadAsync<PersonResponse>(response);
     }
 
     private static async Task<HttpResponseMessage> AcceptAsync(HttpClient client, string cookie, InvitationLink link)
@@ -763,6 +793,24 @@ public partial class InvitationTests : ChurchApiTestBase
             if (command.Transaction is not null && Run is { } run)
             {
                 // Cleared first, so the commands the action sends don't run it again.
+                Run = null;
+                await run();
+            }
+            return result;
+        }
+    }
+
+    /// <summary>Runs <see cref="Run"/> once, as the next save starts, after it is set.</summary>
+    private sealed class BeforeSave : SaveChangesInterceptor
+    {
+        public Func<Task>? Run { get; set; }
+
+        public override async ValueTask<InterceptionResult<int>> SavingChangesAsync(
+            DbContextEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
+        {
+            if (Run is { } run)
+            {
+                // Cleared first, so the saves the action makes don't run it again.
                 Run = null;
                 await run();
             }
