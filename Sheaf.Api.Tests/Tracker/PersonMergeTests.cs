@@ -542,6 +542,20 @@ public class PersonMergeTests : ChurchApiTestBase
         var pair = await Assert.That(candidates).HasSingleItem();
         await Assert.That((pair.Person.Id, pair.Other.Id)).IsEqualTo((original.Id, copy.Id));
         await Assert.That(pair.Reasons).IsEquivalentTo([DuplicateReason.Name, DuplicateReason.Email, DuplicateReason.Phone]);
+        await Assert.That((pair.Person.Name, pair.Other.Name)).IsEqualTo(("Ann Lee", "Ann Lee"));
+    }
+
+    [Test]
+    public async Task GetDuplicatePeople_SameFirstNameWithoutLastName_NamesBothWithoutTrailingSpace()
+    {
+        using var f = await SeedAsync();
+        await AddPersonAsync(f, "Cher", daysAgo: 2);
+        await AddPersonAsync(f, "Cher", daysAgo: 1);
+
+        var candidates = await GetCandidatesAsync(f);
+
+        var pair = await Assert.That(candidates).HasSingleItem();
+        await Assert.That((pair.Person.Name, pair.Other.Name)).IsEqualTo(("Cher", "Cher"));
     }
 
     [Test]

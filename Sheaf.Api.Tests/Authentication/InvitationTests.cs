@@ -179,6 +179,7 @@ public partial class InvitationTests : ChurchApiTestBase
         await Assert.That(accepted.Status).IsEqualTo(InvitationStatus.Accepted);
         await Assert.That(accepted.AcceptedAt).IsEqualTo(Time.GetUtcNow());
         await Assert.That(accepted.InvitedByName).IsEqualTo("Test User");
+        await Assert.That(accepted.PersonName).IsEqualTo("Lena Leader");
     }
 
     [Test]
