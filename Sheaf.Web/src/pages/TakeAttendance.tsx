@@ -12,10 +12,10 @@ import AttendeesConfirmDialog from '@/components/attendance/AttendeesConfirmDial
 import AttendeesEditor from '@/components/attendance/AttendeesEditor'
 import { DescriptionField, SaveBar } from '@/components/attendance/MeetingFields'
 import { useAttendees, type NewPerson } from '@/components/attendance/useAttendees'
-import { useSingleMutate } from '@/hooks/useSingleMutate'
 import { confirmationReasons } from '@/services/apiClient'
 import { Loading, RetryButton } from '@/components/Feedback'
 import { useChurch } from '@/contexts/ChurchContext'
+import { useSingleMutate } from '@/hooks/useSingleMutate'
 import { groupQuery, meetingsKey, recordMeeting, rosterQuery } from '@/services/churchQueries'
 import { churchDateOf } from '@/utils/dates'
 
