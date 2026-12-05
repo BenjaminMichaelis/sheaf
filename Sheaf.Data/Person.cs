@@ -17,7 +17,7 @@ public sealed class Person : ITenanted
     [MaxLength(100)]
     public string? LastName { get; set; }
     [NotMapped]
-    public string Name => FirstName + (LastName == null ? string.Empty : " " + LastName);
+    public string Name => FullName(FirstName, LastName);
     [MaxLength(320)]
     public string? Email { get; set; }
     [MaxLength(50)]
@@ -48,4 +48,10 @@ public sealed class Person : ITenanted
     /// <summary>Changes on every write to this row, including household moves; clients send it back as If-Match.</summary>
     [ConcurrencyCheck]
     public Guid Version { get; set; } = Guid.NewGuid();
+
+    /// <summary>
+    /// A person's name as the app shows it: the first name, then the last name if there is one. Queries can call it too;
+    /// <see cref="ApplicationDbContext"/> maps it to SQL Server's CONCAT_WS, which skips a NULL last name the same way.
+    /// </summary>
+    public static string FullName(string firstName, string? lastName) => lastName is null ? firstName : firstName + " " + lastName;
 }

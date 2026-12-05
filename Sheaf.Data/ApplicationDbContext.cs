@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.DataProtection.EntityFrameworkCore;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Query.SqlExpressions;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 
 namespace Sheaf.Data;
@@ -97,6 +98,19 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser>, Tenancy.
                 .OnDelete(DeleteBehavior.Restrict).IsRequired();
             entity.ToTable(table => table.HasCheckConstraint("CK_GroupTypes_Name", "TRIM([Name]) <> ''"));
         });
+
+        // One definition of a person's name for C# and SQL. EF translates the call to a SQL expression instead of running it
+        // (https://learn.microsoft.com/ef/core/querying/user-defined-function-mapping#mapping-a-method-to-a-custom-sql).
+        // CONCAT_WS ignores NULL arguments, so a person with no last name gets no trailing space
+        // (https://learn.microsoft.com/sql/t-sql/functions/concat-ws-transact-sql).
+        builder.HasDbFunction(() => Person.FullName(string.Empty, null))
+            .HasTranslation(args => new SqlFunctionExpression(
+                "CONCAT_WS",
+                [new SqlConstantExpression(" ", args[0].TypeMapping), args[0], args[1]],
+                nullable: false,
+                argumentsPropagateNullability: [false, false, false],
+                typeof(string),
+                args[0].TypeMapping));
 
         builder.Entity<Person>(entity =>
         {

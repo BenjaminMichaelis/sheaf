@@ -37,7 +37,7 @@ public sealed class AttendanceService(ApplicationDbContext db, TrackerScope scop
     public const int MaxNewPeople = 50;
 
     private static readonly Expression<Func<Person, SessionPersonResponse>> NameOf = p =>
-        new SessionPersonResponse(p.Id, p.FirstName + (p.LastName == null ? string.Empty : " " + p.LastName));
+        new SessionPersonResponse(p.Id, Person.FullName(p.FirstName, p.LastName));
 
     public async Task<PagedResponse<SessionSummaryResponse>> GetSessionsAsync(Guid groupId, PageRequest page, CancellationToken ct)
     {
@@ -128,7 +128,7 @@ public sealed class AttendanceService(ApplicationDbContext db, TrackerScope scop
             // Newest event first: a removal counts from when it happened, not from when the row was first recorded.
             orderby a.RemovedAt ?? a.RecordedAt descending, a.Id descending
             select new AttendanceRecordResponse(s.Id, s.GroupId, s.OccurredOn, p.Id,
-                p.FirstName + (p.LastName == null ? string.Empty : " " + p.LastName),
+                Person.FullName(p.FirstName, p.LastName),
                 a.RecordedByUserId, a.RecordedAt, a.RemovedByUserId, a.RemovedAt);
         return await records.PageAsync(page, ct);
     }

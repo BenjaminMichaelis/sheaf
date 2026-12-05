@@ -80,7 +80,7 @@ public sealed class GroupService(ApplicationDbContext db, TrackerScope scope) : 
                 .Select(x => new
                 {
                     x.GroupId,
-                    Leader = new SessionPersonResponse(x.Person.Id, x.Person.FirstName + (x.Person.LastName == null ? string.Empty : " " + x.Person.LastName))
+                    Leader = new SessionPersonResponse(x.Person.Id, Person.FullName(x.Person.FirstName, x.Person.LastName))
                 })
                 .ToArrayAsync(ct))
             .ToLookup(x => x.GroupId, x => x.Leader);
