@@ -296,4 +296,9 @@ describe('apiClient', () => {
   it('requireData_SuccessWithoutBody_ThrowsNamingWhatWasExpected', () => {
     expect(() => requireData({}, 'Group')).toThrow('Group response is empty.')
   })
+
+  // Every body these calls expect is an object, so a JSON null is as empty as no body.
+  it('requireData_SuccessWithNullBody_ThrowsNamingWhatWasExpected', () => {
+    expect(() => requireData({ data: null }, 'Group')).toThrow('Group response is empty.')
+  })
 })

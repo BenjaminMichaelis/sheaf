@@ -220,7 +220,9 @@ function previewKey(link: InvitationLink | null) {
 }
 
 async function previewInvitation(link: InvitationLink) {
-  return requireData(await apiClient.POST('/api/invitations/preview', { body: link }), 'Invitation')
+  const result = await apiClient.POST('/api/invitations/preview', { body: link })
+
+  return requireData(result, 'Invitation')
 }
 
 /** Emails compare without regard to case, as the API matches them (Identity upper-cases both). */
