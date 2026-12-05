@@ -5,6 +5,7 @@ import { ChurchProvider } from './contexts/ChurchContext'
 import AppThemeProvider from './components/AppThemeProvider'
 import Layout from './components/Layout'
 import ProtectedRoute from './components/ProtectedRoute'
+import { ACCEPT_INVITATION_PATH } from './utils/invitationLink'
 
 // Pages
 import Groups from './pages/Groups'
@@ -14,6 +15,8 @@ import Register from './pages/Register'
 import VerifyEmail from './pages/VerifyEmail'
 import ForgotPassword from './pages/ForgotPassword'
 import Account from './pages/Account'
+import AcceptInvitation from './pages/AcceptInvitation'
+import Invitations from './pages/Invitations'
 import ChurchSettings from './pages/ChurchSettings'
 import GroupMeetings from './pages/GroupMeetings'
 import Meeting from './pages/Meeting'
@@ -33,6 +36,7 @@ function App() {
                 <Route path="register" element={<Register />} />
                 <Route path="verify-email" element={<VerifyEmail />} />
                 <Route path="forgot-password" element={<ForgotPassword />} />
+                <Route path={ACCEPT_INVITATION_PATH} element={<AcceptInvitation />} />
                 <Route
                   path="account"
                   element={
@@ -86,6 +90,14 @@ function App() {
                   element={
                     <ProtectedRoute requireChurch>
                       <Person />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="invitations"
+                  element={
+                    <ProtectedRoute requireChurch>
+                      <Invitations />
                     </ProtectedRoute>
                   }
                 />

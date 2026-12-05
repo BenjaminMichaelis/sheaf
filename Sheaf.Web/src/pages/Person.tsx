@@ -21,6 +21,7 @@ import Container from '@mui/material/Container'
 import type { components } from '@/api/schema'
 import { Loading, RetryButton } from '@/components/Feedback'
 import HouseholdSection from '@/components/HouseholdSection'
+import InvitationSection from '@/components/InvitationSection'
 import PagedListFooter from '@/components/PagedList'
 import { useChurch } from '@/contexts/ChurchContext'
 import { ApiError } from '@/services/apiClient'
@@ -45,6 +46,7 @@ export default function Person() {
 }
 
 function PersonPage({ churchId, personId }: { churchId: string; personId: string }) {
+  const { church, can } = useChurch()
   const person = useQuery(personQuery(churchId, personId))
   // The profile as it was when editing began, so a background refresh never resets edits in progress.
   const [editing, setEditing] = useState<PersonResponse | null>(null)
@@ -113,6 +115,11 @@ function PersonPage({ churchId, personId }: { churchId: string; personId: string
           <PersonGroups churchId={churchId} personId={personId} />
           <PersonAttendance churchId={churchId} personId={personId} />
         </>
+      )}
+
+      {/* Admins invite the person behind the record; a merged or inactive record can't be invited. */}
+      {can('manageMemberships') && church && !shown.mergedIntoId && shown.isActive && (
+        <InvitationSection churchId={churchId} ownRole={church.role} person={shown} />
       )}
     </Container>
   )

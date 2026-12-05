@@ -243,8 +243,8 @@ internal sealed class TrackerEndpointFilter : IEndpointFilter
                 TrackerFailure.TimeZoneUnavailable => (StatusCodes.Status500InternalServerError, "The church's time zone isn't available on this server. An Admin can set it again with PUT /api/church/settings."),
                 _ => (StatusCodes.Status500InternalServerError, "An unexpected error occurred.")
             };
-            var type = exception.Failure == TrackerFailure.ConfirmationRequired ? TrackerException.ConfirmationRequiredType : null;
-            return TypedResults.Problem(statusCode: status, title: title, type: type, extensions: exception.Extensions);
+            return TypedResults.Problem(statusCode: status, title: exception.Title ?? title, detail: exception.Detail,
+                type: exception.Type, extensions: exception.Extensions);
         }
     }
 }

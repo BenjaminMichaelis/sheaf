@@ -17,7 +17,7 @@ partial class ApplicationDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261128013854_AccountEmailVerification";
+    public override string LastMigrationId => "20261128210613_ChurchInvitations";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -451,6 +451,86 @@ partial class ApplicationDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("ChurchIntegrations");
             });
 
+        modelBuilder.Entity("Sheaf.Data.ChurchInvitation", b =>
+            {
+                b.Property<Guid>("ChurchId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<Guid>("Id")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<DateTimeOffset?>("AcceptedAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<string>("AcceptedByUserId")
+                    .HasMaxLength(450)
+                    .HasColumnType("nvarchar(450)");
+
+                b.Property<string>("Email")
+                    .IsRequired()
+                    .HasMaxLength(256)
+                    .HasColumnType("nvarchar(256)");
+
+                b.Property<DateTimeOffset>("ExpiresAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<DateTimeOffset>("InvitedAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<string>("InvitedByUserId")
+                    .IsRequired()
+                    .HasMaxLength(450)
+                    .HasColumnType("nvarchar(450)");
+
+                b.Property<bool>("IsOpen")
+                    .IsConcurrencyToken()
+                    .HasColumnType("bit");
+
+                b.Property<string>("NormalizedEmail")
+                    .IsRequired()
+                    .HasMaxLength(256)
+                    .HasColumnType("nvarchar(256)");
+
+                b.Property<Guid>("PersonId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<DateTimeOffset?>("RevokedAt")
+                    .HasColumnType("datetimeoffset");
+
+                b.Property<string>("RevokedByUserId")
+                    .HasMaxLength(450)
+                    .HasColumnType("nvarchar(450)");
+
+                b.Property<int>("Role")
+                    .HasColumnType("int");
+
+                b.Property<byte[]>("TokenHash")
+                    .IsRequired()
+                    .HasMaxLength(32)
+                    .HasColumnType("binary(32)")
+                    .IsFixedLength();
+
+                b.HasKey("ChurchId", "Id");
+
+                b.HasIndex("ChurchId", "PersonId")
+                    .IsUnique()
+                    .HasFilter("[IsOpen] = CAST(1 AS bit)");
+
+                b.HasIndex("ChurchId", "TokenHash")
+                    .IsUnique();
+
+                b.ToTable("ChurchInvitations", t =>
+                    {
+                        t.HasCheckConstraint("CK_ChurchInvitations_Accepted", "([AcceptedAt] IS NULL AND [AcceptedByUserId] IS NULL) OR ([AcceptedAt] IS NOT NULL AND [AcceptedByUserId] IS NOT NULL)");
+
+                        t.HasCheckConstraint("CK_ChurchInvitations_Closed", "([AcceptedAt] IS NULL OR [RevokedAt] IS NULL) AND ([IsOpen] = CAST(0 AS bit) OR ([AcceptedAt] IS NULL AND [RevokedAt] IS NULL))");
+
+                        t.HasCheckConstraint("CK_ChurchInvitations_Expires", "[ExpiresAt] > [InvitedAt]");
+
+                        t.HasCheckConstraint("CK_ChurchInvitations_Revoked", "([RevokedAt] IS NULL AND [RevokedByUserId] IS NULL) OR ([RevokedAt] IS NOT NULL AND [RevokedByUserId] IS NOT NULL)");
+                    });
+            });
+
         modelBuilder.Entity("Sheaf.Data.ChurchMembership", b =>
             {
                 b.Property<Guid>("ChurchId")
@@ -858,6 +938,21 @@ partial class ApplicationDbContextModelSnapshot : ModelSnapshot
                 b.HasOne("Sheaf.Data.Church", null)
                     .WithMany()
                     .HasForeignKey("ChurchId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("Sheaf.Data.ChurchInvitation", b =>
+            {
+                b.HasOne("Sheaf.Data.Church", null)
+                    .WithMany()
+                    .HasForeignKey("ChurchId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
+
+                b.HasOne("Sheaf.Data.Person", null)
+                    .WithMany()
+                    .HasForeignKey("ChurchId", "PersonId")
                     .OnDelete(DeleteBehavior.Restrict)
                     .IsRequired();
             });

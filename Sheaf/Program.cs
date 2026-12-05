@@ -90,6 +90,7 @@ builder.Services.ConfigureHttpJsonOptions(options =>
     options.SerializerOptions.Converters.Add(new JsonStringEnumConverter<Sheaf.Services.PersonMergeChoice>());
     options.SerializerOptions.Converters.Add(new JsonStringEnumConverter<Sheaf.Services.DuplicateReason>());
     options.SerializerOptions.Converters.Add(new JsonStringEnumConverter<IntegrationStatus>());
+    options.SerializerOptions.Converters.Add(new JsonStringEnumConverter<InvitationStatus>());
 });
 
 // Add services to the container.
@@ -138,6 +139,7 @@ builder.Services.AddScoped<Sheaf.Services.IAssignmentService, Sheaf.Services.Ass
 builder.Services.AddScoped<Sheaf.Services.IHouseholdService, Sheaf.Services.HouseholdService>();
 builder.Services.AddScoped<Sheaf.Services.IAttendanceService, Sheaf.Services.AttendanceService>();
 builder.Services.AddScoped<Sheaf.Services.IPersonMergeService, Sheaf.Services.PersonMergeService>();
+builder.Services.AddScoped<Sheaf.Services.IInvitationService, Sheaf.Services.InvitationService>();
 builder.Services.AddPlanningCenter(builder.Configuration);
 
 var authBuilder = builder.Services.AddAuthentication(options =>
@@ -210,6 +212,7 @@ app.MapGet("/", () => "API is running.").AllowAnonymous();
 app.MapAuthEndpoints();
 app.MapTracker();
 app.MapChurchSettings();
+app.MapInvitations();
 app.MapPlanningCenter();
 
 app.Run();

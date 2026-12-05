@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
 import Box from '@mui/material/Box'
 import TextField from '@mui/material/TextField'
 import Button from '@mui/material/Button'
@@ -14,7 +14,10 @@ import { NameFields, NewPasswordFields } from '@/components/AccountFields'
 export default function Register() {
   const [firstName, setFirstName] = useState('')
   const [lastName, setLastName] = useState('')
-  const [email, setEmail] = useState('')
+  // SAFETY: only AcceptInvitation navigates here with state, passing the invited address, since only an account with it
+  // can accept. Any other arrival has no state.
+  const invited = useLocation().state as { email: string } | null
+  const [email, setEmail] = useState(invited?.email ?? '')
   const [password, setPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
   const [loading, setLoading] = useState(false)

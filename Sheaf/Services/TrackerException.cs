@@ -22,12 +22,25 @@ public enum TrackerFailure
     TimeZoneUnavailable
 }
 
-public sealed class TrackerException(TrackerFailure failure, IDictionary<string, object?>? extensions = null) : Exception(failure.ToString())
+/// <summary>
+/// A tracker request the church's data refuses. <paramref name="type"/>, <paramref name="title"/> and
+/// <paramref name="detail"/> replace the failure's generic ProblemDetails members when a client needs to tell cases apart
+/// or the user needs a specific explanation.
+/// </summary>
+public sealed class TrackerException(
+    TrackerFailure failure, IDictionary<string, object?>? extensions = null,
+    string? type = null, string? title = null, string? detail = null) : Exception(title ?? failure.ToString())
 {
     /// <summary>The ProblemDetails type of <see cref="TrackerFailure.ConfirmationRequired"/>, so clients can recognize it.</summary>
     public const string ConfirmationRequiredType = "urn:sheaf:problem:confirmation-required";
 
     public TrackerFailure Failure { get; } = failure;
+
+    public string? Type { get; } = type ?? (failure == TrackerFailure.ConfirmationRequired ? ConfirmationRequiredType : null);
+
+    public string? Title { get; } = title;
+
+    public string? Detail { get; } = detail;
 
     /// <summary>Extra ProblemDetails members, such as the possible duplicates behind <see cref="TrackerFailure.ConfirmationRequired"/>.</summary>
     public IDictionary<string, object?>? Extensions { get; } = extensions;
