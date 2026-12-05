@@ -83,24 +83,12 @@ internal sealed class InvitationService(
                 detail: $"Choose {actor.Role} or a lower role.");
         }
 
-        Person person = await db.People.SingleOrDefaultAsync(p => p.Id == personId, ct) ?? throw TrackerRules.Missing();
-        if (person.MergedIntoId is not null)
-        {
-            throw new TrackerException(TrackerFailure.Conflict, type: InvitationProblems.PersonMergedType,
-                title: "This person was merged into another record.", detail: "Invite them from the record they were merged into.");
-        }
-        if (!person.IsActive)
-        {
-            throw new TrackerException(TrackerFailure.Conflict, type: InvitationProblems.PersonInactiveType,
-                title: "This person is inactive.", detail: "Make them active before inviting them.");
-        }
-
         DateTimeOffset now = time.GetUtcNow();
         string email = request.Email.Trim();
         string token = InvitationToken.Create(out byte[] hash);
         ChurchInvitation invitation = new()
         {
-            PersonId = person.Id,
+            PersonId = personId,
             Email = email,
             NormalizedEmail = users.NormalizeEmail(email),
             Role = request.Role,
@@ -119,7 +107,10 @@ internal sealed class InvitationService(
             {
                 // A retry starts again from what the database holds now.
                 db.ChangeTracker.Clear();
-                foreach (ChurchInvitation open in await db.ChurchInvitations.Where(i => i.PersonId == person.Id && i.IsOpen).ToArrayAsync(cancellation))
+                // Checked here, not before the transaction, so a merge that commits first is seen: the merge closes the
+                // duplicate's open invitations, so one added after it would stay open on a record no one can accept.
+                await RequireInvitableAsync(personId, cancellation);
+                foreach (ChurchInvitation open in await db.ChurchInvitations.Where(i => i.PersonId == personId && i.IsOpen).ToArrayAsync(cancellation))
                     open.Close(now, actor.UserId);
                 await SaveAsync(cancellation);
                 db.ChurchInvitations.Add(invitation);
@@ -165,6 +156,23 @@ internal sealed class InvitationService(
         invitation.Close(now, actor.UserId);
         await SaveAsync(ct);
         return await GetAsync(invitation.Id, ct);
+    }
+
+    /// <summary>Refuses a Person that is missing, merged into another record, or inactive.</summary>
+    private async Task RequireInvitableAsync(Guid personId, CancellationToken ct)
+    {
+        var person = await db.People.Where(p => p.Id == personId).Select(p => new { p.MergedIntoId, p.IsActive }).SingleOrDefaultAsync(ct)
+            ?? throw TrackerRules.Missing();
+        if (person.MergedIntoId is not null)
+        {
+            throw new TrackerException(TrackerFailure.Conflict, type: InvitationProblems.PersonMergedType,
+                title: "This person was merged into another record.", detail: "Invite them from the record they were merged into.");
+        }
+        if (!person.IsActive)
+        {
+            throw new TrackerException(TrackerFailure.Conflict, type: InvitationProblems.PersonInactiveType,
+                title: "This person is inactive.", detail: "Make them active before inviting them.");
+        }
     }
 
     private async Task<ChurchActor> ActorAsync(CancellationToken ct) =>

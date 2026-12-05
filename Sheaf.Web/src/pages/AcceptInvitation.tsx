@@ -79,12 +79,13 @@ export default function AcceptInvitation() {
     queryFn: link === null || accept.isPending || accept.isSuccess ? skipToken : () => previewInvitation(link),
   })
 
-  // A link that can't be used any more shouldn't bring the person back here after their next sign-in.
-  // A link the API can't read (400) or doesn't know (404) won't work later either.
+  // A link that can't be used any more shouldn't bring the person back here after their next sign-in. That includes an
+  // accepted one: whoever accepted it already has the church, and anyone else can't use it. The page keeps the link it
+  // read, so its button still works. A link the API can't read (400) or doesn't know (404) won't work later either.
   const status = preview.data?.status
   const invalidLink = preview.error instanceof ApiError && (preview.error.status === 404 || preview.error.status === 400)
   useEffect(() => {
-    if (invalidLink || status === 'Expired' || status === 'Revoked') releaseInvitationLink()
+    if (invalidLink || status === 'Expired' || status === 'Revoked' || status === 'Accepted') releaseInvitationLink()
   }, [invalidLink, status])
 
   // Some refusals leave the invitation Pending (its Person was made inactive, say), so the preview alone would keep

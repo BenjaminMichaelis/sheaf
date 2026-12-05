@@ -1,8 +1,10 @@
+using System.Data.Common;
 using System.Net.Http.Json;
 using System.Text.RegularExpressions;
 
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Net.Http.Headers;
@@ -35,6 +37,10 @@ public partial class InvitationTests : ChurchApiTestBase
         services.RemoveAll<IEmailOutbox>();
         services.AddSingleton<IEmailOutbox>(_outbox);
     }
+
+    private readonly BeforeTransactionCommand _beforeTransactionCommand = new();
+
+    protected override void ConfigureDatabase(DbContextOptionsBuilder options) => options.AddInterceptors(_beforeTransactionCommand);
 
     [Test]
     public async Task InvitePerson_Admin_EmailsLinkWithChurchAndRoleButNothingAboutThePerson()
@@ -86,6 +92,23 @@ public partial class InvitationTests : ChurchApiTestBase
 
         await AssertProblemAsync(response, HttpStatusCode.Conflict, InvitationProblems.PersonMergedType);
         await Assert.That(_outbox.Messages).IsEmpty();
+    }
+
+    [Test]
+    public async Task InvitePerson_PersonMergedAfterTheCheckBeforeSaving_ConflictAndLeavesNoOpenInvitation()
+    {
+        Fixture f = await CreateFixtureAsync();
+        Person survivor = await AddPersonAsync(f, "Rae", "Race");
+        Person duplicate = await AddPersonAsync(f, "Rae", "Race");
+        // Another Admin's merge commits just as the invitation starts to be saved.
+        _beforeTransactionCommand.Run = () => MergeAsync(f, survivor, duplicate);
+
+        using HttpResponseMessage response = await TrackerRequestAsync(f.Client, f.Cookie, f.ChurchId, HttpMethod.Post,
+            $"/people/{duplicate.Id}/invitations", new InvitationRequest(NewEmail(), ChurchMembershipRole.Leader));
+
+        await AssertProblemAsync(response, HttpStatusCode.Conflict, InvitationProblems.PersonMergedType);
+        await Assert.That(_outbox.Messages).IsEmpty();
+        await Assert.That(await ListAsync(f, duplicate.Id)).IsEmpty();
     }
 
     [Test]
@@ -727,6 +750,25 @@ public partial class InvitationTests : ChurchApiTestBase
     }
 
     private static string NewEmail() => $"{Guid.NewGuid():N}@example.com";
+
+    /// <summary>Runs <see cref="Run"/> once, before the first command sent inside a transaction after it is set.</summary>
+    private sealed class BeforeTransactionCommand : DbCommandInterceptor
+    {
+        public Func<Task>? Run { get; set; }
+
+        public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result,
+            CancellationToken cancellationToken = default)
+        {
+            if (command.Transaction is not null && Run is { } run)
+            {
+                // Cleared first, so the commands the action sends don't run it again.
+                Run = null;
+                await run();
+            }
+            return result;
+        }
+    }
 
     [GeneratedRegex(@"https://app\.example/sheaf/invitations/accept\?church=(?<church>[^#\s]+)#token=(?<token>\S+)")]
     private static partial Regex LinkPattern();

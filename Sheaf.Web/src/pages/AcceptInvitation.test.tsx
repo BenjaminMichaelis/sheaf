@@ -126,6 +126,39 @@ describe('AcceptInvitation', () => {
     await waitFor(() => expect(heldInvitationLink()).toBeNull())
   })
 
+  it('AcceptInvitation_AlreadyAcceptedSignedInAsAnotherAddress_ForgetsTheLink', async () => {
+    mockApi({
+      'GET /api/auth/user': () => json(signedInUser('Leader', [])),
+      'POST /api/invitations/preview': () => json(preview({ status: 'Accepted', email: 'someone.else@example.com' })),
+    })
+    renderAccept()
+
+    expect(await screen.findByText(/You're signed in as leader@example.com/)).toBeInTheDocument()
+    // Signing in again in this tab doesn't bring them back to a link they can't use.
+    await waitFor(() => expect(heldInvitationLink()).toBeNull())
+  })
+
+  it('AcceptInvitation_AlreadyAcceptedByThisAccount_ForgetsTheLinkButStillOpensTheChurch', async () => {
+    const accepted: unknown[] = []
+    mockApi({
+      'GET /api/auth/user': () => json(signedInUser('Leader', [])),
+      'POST /api/invitations/preview': () => json(preview({ status: 'Accepted' })),
+      'POST /api/invitations/accept': async request => {
+        accepted.push(await request.json())
+
+        return json(signedInUser('Staff'))
+      },
+    })
+    const { user } = renderAccept()
+
+    const open = await screen.findByRole('button', { name: 'Open Grace Church' })
+    await waitFor(() => expect(heldInvitationLink()).toBeNull())
+    await user.click(open)
+
+    await waitFor(() => expect(screen.getByRole('status', { name: 'Location' })).toHaveTextContent(/^\/$/))
+    expect(accepted).toEqual([{ churchId: FIRST_CHURCH, token: TOKEN }])
+  })
+
   it('AcceptInvitation_AcceptRefused_ShowsTheReasonInsteadOfTheAcceptButton', async () => {
     mockApi({
       'GET /api/auth/user': () => json(signedInUser('Leader', [])),
