@@ -9,7 +9,7 @@ import {
   PendingVerification,
   UpdateProfileRequest,
 } from '@/types'
-import { apiClient, ApiError, EMAIL_NOT_CONFIRMED } from '@/services/apiClient'
+import { apiClient, ApiError, EMAIL_NOT_CONFIRMED, requireData } from '@/services/apiClient'
 import { isOtherChurchQuery } from '@/services/churchQueries'
 import type { InvitationLink } from '@/utils/invitationLink'
 
@@ -61,11 +61,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const refreshUser = useCallback(async () => {
     try {
-      const { data } = await apiClient.GET('/api/auth/user')
-
-      if (data === undefined) {
-        throw new Error('User response is empty')
-      }
+      const data = requireData(await apiClient.GET('/api/auth/user'), 'User')
 
       keepOnlyChurchOf(data)
       setUser(data)
@@ -90,10 +86,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     let cancelled = false
     apiClient
       .GET('/api/auth/user')
-      .then(({ data }) => {
-        if (data === undefined) {
-          throw new Error('User response is empty')
-        }
+      .then(result => {
+        const data = requireData(result, 'User')
 
         if (!cancelled) setUser(data)
       })
@@ -111,11 +105,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const login = useCallback(async (credentials: LoginRequest) => {
     try {
-      const { data } = await apiClient.POST('/api/auth/login', { body: credentials })
-
-      if (data === undefined) {
-        throw new Error('Login response is empty')
-      }
+      const data = requireData(await apiClient.POST('/api/auth/login', { body: credentials }), 'Login')
 
       setPendingVerification(null)
       queryClient.clear()
@@ -136,11 +126,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const confirmEmail = useCallback(async (request: ConfirmEmailRequest) => {
-    const { data } = await apiClient.POST('/api/auth/confirm-email', { body: request })
-
-    if (data === undefined) {
-      throw new Error('Verification response is empty')
-    }
+    const data = requireData(await apiClient.POST('/api/auth/confirm-email', { body: request }), 'Verification')
 
     setPendingVerification(null)
     queryClient.clear()
@@ -148,21 +134,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [queryClient])
 
   const confirmEmailChange = useCallback(async (request: ConfirmEmailChangeRequest) => {
-    const { data } = await apiClient.POST('/api/auth/email/confirm', { body: request })
-
-    if (data === undefined) {
-      throw new Error('Email change response is empty')
-    }
+    const data = requireData(await apiClient.POST('/api/auth/email/confirm', { body: request }), 'Email change')
 
     setUser(data)
   }, [])
 
   const updateProfile = useCallback(async (request: UpdateProfileRequest) => {
-    const { data } = await apiClient.PUT('/api/auth/profile', { body: request })
-
-    if (data === undefined) {
-      throw new Error('Profile response is empty')
-    }
+    const data = requireData(await apiClient.PUT('/api/auth/profile', { body: request }), 'Profile')
 
     setUser(data)
   }, [])
@@ -176,22 +154,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [queryClient])
 
   const switchChurch = useCallback(async (churchId: string) => {
-    const { data } = await apiClient.POST('/api/auth/church/{churchId}', { params: { path: { churchId } } })
-
-    if (data === undefined) {
-      throw new Error('Church switch response is empty')
-    }
+    const data = requireData(await apiClient.POST('/api/auth/church/{churchId}', { params: { path: { churchId } } }), 'Church switch')
 
     keepOnlyChurchOf(data)
     setUser(data)
   }, [keepOnlyChurchOf])
 
   const acceptInvitation = useCallback(async (link: InvitationLink) => {
-    const { data } = await apiClient.POST('/api/invitations/accept', { body: link })
-
-    if (data === undefined) {
-      throw new Error('Invitation response is empty')
-    }
+    const data = requireData(await apiClient.POST('/api/invitations/accept', { body: link }), 'Invitation')
 
     // The session now acts in another church, possibly with a new role, so nothing cached before may be shown.
     queryClient.clear()

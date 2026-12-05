@@ -1,6 +1,6 @@
 import { infiniteQueryOptions, queryOptions, skipToken, type QueryKey } from '@tanstack/react-query'
 import type { components } from '@/api/schema'
-import { apiClient, churchHeaders } from './apiClient'
+import { apiClient, churchHeaders, requireData } from './apiClient'
 
 const GROUPS_PAGE_SIZE = 50
 
@@ -31,11 +31,9 @@ export function churchSettingsQuery(churchId: string | null) {
       churchId === null
         ? skipToken
         : async ({ signal }) => {
-            const { data } = await apiClient.GET('/api/church/settings', { headers: churchHeaders(churchId), signal })
+            const result = await apiClient.GET('/api/church/settings', { headers: churchHeaders(churchId), signal })
 
-            if (!data) throw new Error('Church settings response is empty.')
-
-            return data
+            return requireData(result, 'Church settings')
           },
   })
 }
@@ -44,11 +42,9 @@ type ChurchSettingsRequest = components['schemas']['ChurchSettingsRequest']
 
 /** Replaces the church's settings (Admins only). Labels left out go back to Group and Groups. */
 export async function updateChurchSettings(churchId: string, request: ChurchSettingsRequest) {
-  const { data } = await apiClient.PUT('/api/church/settings', { headers: churchHeaders(churchId), body: request })
+  const result = await apiClient.PUT('/api/church/settings', { headers: churchHeaders(churchId), body: request })
 
-  if (!data) throw new Error('Church settings response is empty.')
-
-  return data
+  return requireData(result, 'Church settings')
 }
 
 const GROUP_TYPES_PAGE_SIZE = 200
@@ -74,24 +70,20 @@ export function groupTypesQuery(churchId: string) {
 type GroupTypeRequest = components['schemas']['GroupTypeRequest']
 
 export async function createGroupType(churchId: string, request: GroupTypeRequest) {
-  const { data } = await apiClient.POST('/api/church/group-types', { headers: churchHeaders(churchId), body: request })
+  const result = await apiClient.POST('/api/church/group-types', { headers: churchHeaders(churchId), body: request })
 
-  if (!data) throw new Error('Group type response is empty.')
-
-  return data
+  return requireData(result, 'Group type')
 }
 
 /** Renames a group type, and retires it or brings it back when `isRetired` is given (left out, it stays as it is). */
 export async function updateGroupType(churchId: string, groupTypeId: string, request: GroupTypeRequest) {
-  const { data } = await apiClient.PUT('/api/church/group-types/{id}', {
+  const result = await apiClient.PUT('/api/church/group-types/{id}', {
     params: { path: { id: groupTypeId } },
     headers: churchHeaders(churchId),
     body: request,
   })
 
-  if (!data) throw new Error('Group type response is empty.')
-
-  return data
+  return requireData(result, 'Group type')
 }
 
 /** The groups the user can reach, one page at a time. */
@@ -117,15 +109,13 @@ export function groupQuery(churchId: string, groupId: string) {
   return queryOptions({
     queryKey: ['church', churchId, 'groups', groupId],
     queryFn: async ({ signal }) => {
-      const { data } = await apiClient.GET('/api/church/groups/{id}', {
+      const result = await apiClient.GET('/api/church/groups/{id}', {
         params: { path: { id: groupId } },
         headers: churchHeaders(churchId),
         signal,
       })
 
-      if (!data) throw new Error('Group response is empty.')
-
-      return data
+      return requireData(result, 'Group')
     },
   })
 }
@@ -134,11 +124,9 @@ type GroupRequest = components['schemas']['GroupRequest']
 
 /** Creates a group (Staff). */
 export async function createGroup(churchId: string, request: GroupRequest) {
-  const { data } = await apiClient.POST('/api/church/groups', { headers: churchHeaders(churchId), body: request })
+  const result = await apiClient.POST('/api/church/groups', { headers: churchHeaders(churchId), body: request })
 
-  if (!data) throw new Error('Group response is empty.')
-
-  return data
+  return requireData(result, 'Group')
 }
 
 /**
@@ -146,28 +134,24 @@ export async function createGroup(churchId: string, request: GroupRequest) {
  * since (including people joining or leaving), the API refuses with 412.
  */
 export async function updateGroup(churchId: string, groupId: string, version: string, request: GroupRequest) {
-  const { data } = await apiClient.PUT('/api/church/groups/{id}', {
+  const result = await apiClient.PUT('/api/church/groups/{id}', {
     params: { path: { id: groupId }, header: { 'If-Match': `"${version}"` } },
     headers: churchHeaders(churchId),
     body: request,
   })
 
-  if (!data) throw new Error('Group response is empty.')
-
-  return data
+  return requireData(result, 'Group')
 }
 
 /** Ends a group at `endsAt` (Staff); its history is kept. `version` is checked as for updateGroup. */
 export async function endGroup(churchId: string, groupId: string, version: string, endsAt: string) {
-  const { data } = await apiClient.POST('/api/church/groups/{id}/end', {
+  const result = await apiClient.POST('/api/church/groups/{id}/end', {
     params: { path: { id: groupId }, header: { 'If-Match': `"${version}"` } },
     headers: churchHeaders(churchId),
     body: { endsAt },
   })
 
-  if (!data) throw new Error('Group response is empty.')
-
-  return data
+  return requireData(result, 'Group')
 }
 
 /** A group role whose assignments the API lists and changes under its own path. */
@@ -202,41 +186,35 @@ export function assignmentsQuery(churchId: string, groupId: string, role: Assign
 export async function addAssignment(churchId: string, groupId: string, role: AssignmentRole, personId: string, startsAt: string) {
   const options = { params: { path: { groupId } }, headers: churchHeaders(churchId), body: { personId, startsAt } }
 
-  const { data } =
+  const result =
     role === 'members'
       ? await apiClient.POST('/api/church/groups/{groupId}/members', options)
       : await apiClient.POST('/api/church/groups/{groupId}/leaders', options)
 
-  if (!data) throw new Error('Assignment response is empty.')
-
-  return data
+  return requireData(result, 'Assignment')
 }
 
 /** Records when someone stopped holding `role` in the group: `endsAt` is when their time in it ended. */
 export async function endAssignment(churchId: string, groupId: string, role: AssignmentRole, assignmentId: string, endsAt: string) {
   const options = { params: { path: { groupId, assignmentId } }, headers: churchHeaders(churchId), body: { endsAt } }
 
-  const { data } =
+  const result =
     role === 'members'
       ? await apiClient.POST('/api/church/groups/{groupId}/members/{assignmentId}/end', options)
       : await apiClient.POST('/api/church/groups/{groupId}/leaders/{assignmentId}/end', options)
 
-  if (!data) throw new Error('Assignment response is empty.')
-
-  return data
+  return requireData(result, 'Assignment')
 }
 
 /** Moves someone's current assignment to `role` from `startsAt`, keeping the time in their old role as history. */
 export async function changeRole(churchId: string, groupId: string, assignmentId: string, role: components['schemas']['GroupRole'], startsAt: string) {
-  const { data } = await apiClient.POST('/api/church/groups/{groupId}/assignments/{assignmentId}/role', {
+  const result = await apiClient.POST('/api/church/groups/{groupId}/assignments/{assignmentId}/role', {
     params: { path: { groupId, assignmentId } },
     headers: churchHeaders(churchId),
     body: { role, startsAt },
   })
 
-  if (!data) throw new Error('Assignment response is empty.')
-
-  return data
+  return requireData(result, 'Assignment')
 }
 
 /** The active people on the group's roster on `occurredOn` (YYYY-MM-DD in the church's zone), by name. */
@@ -284,15 +262,13 @@ type SessionRequest = components['schemas']['SessionRequest']
 
 /** Records a meeting and who came, creating new people in the same save. */
 export async function recordMeeting(churchId: string, groupId: string, request: SessionRequest) {
-  const { data } = await apiClient.POST('/api/church/groups/{groupId}/sessions', {
+  const result = await apiClient.POST('/api/church/groups/{groupId}/sessions', {
     params: { path: { groupId } },
     headers: churchHeaders(churchId),
     body: request,
   })
 
-  if (!data) throw new Error('Meeting response is empty.')
-
-  return data
+  return requireData(result, 'Meeting')
 }
 
 const MEETINGS_PAGE_SIZE = 50
@@ -325,15 +301,13 @@ export function meetingQuery(churchId: string, groupId: string, sessionId: strin
   return queryOptions({
     queryKey: [...meetingsKey(churchId, groupId), sessionId],
     queryFn: async ({ signal }) => {
-      const { data } = await apiClient.GET('/api/church/groups/{groupId}/sessions/{sessionId}', {
+      const result = await apiClient.GET('/api/church/groups/{groupId}/sessions/{sessionId}', {
         params: { path: { groupId, sessionId } },
         headers: churchHeaders(churchId),
         signal,
       })
 
-      if (!data) throw new Error('Meeting response is empty.')
-
-      return data
+      return requireData(result, 'Meeting')
     },
   })
 }
@@ -345,15 +319,13 @@ type AttendeesRequest = components['schemas']['AttendeesRequest']
  * changed it since, the API refuses with 412 rather than overwrite their change.
  */
 export async function correctMeeting(churchId: string, groupId: string, sessionId: string, version: string, request: AttendeesRequest) {
-  const { data } = await apiClient.PUT('/api/church/groups/{groupId}/sessions/{sessionId}', {
+  const result = await apiClient.PUT('/api/church/groups/{groupId}/sessions/{sessionId}', {
     params: { path: { groupId, sessionId }, header: { 'If-Match': `"${version}"` } },
     headers: churchHeaders(churchId),
     body: request,
   })
 
-  if (!data) throw new Error('Meeting response is empty.')
-
-  return data
+  return requireData(result, 'Meeting')
 }
 
 const PERSON_ATTENDANCE_PAGE_SIZE = 50
@@ -368,15 +340,13 @@ export function personQuery(churchId: string, personId: string) {
   return queryOptions({
     queryKey: [...personKey(churchId, personId), 'profile'],
     queryFn: async ({ signal }) => {
-      const { data } = await apiClient.GET('/api/church/people/{id}', {
+      const result = await apiClient.GET('/api/church/people/{id}', {
         params: { path: { id: personId } },
         headers: churchHeaders(churchId),
         signal,
       })
 
-      if (!data) throw new Error('Person response is empty.')
-
-      return data
+      return requireData(result, 'Person')
     },
   })
 }
@@ -422,15 +392,13 @@ type PersonRequest = components['schemas']['PersonRequest']
  * the API refuses with 412 rather than overwrite their change.
  */
 export async function updatePerson(churchId: string, personId: string, version: string, request: PersonRequest) {
-  const { data } = await apiClient.PUT('/api/church/people/{id}', {
+  const result = await apiClient.PUT('/api/church/people/{id}', {
     params: { path: { id: personId }, header: { 'If-Match': `"${version}"` } },
     headers: churchHeaders(churchId),
     body: request,
   })
 
-  if (!data) throw new Error('Person response is empty.')
-
-  return data
+  return requireData(result, 'Person')
 }
 
 export function householdKey(churchId: string, householdId: string) {
@@ -442,15 +410,13 @@ export function householdQuery(churchId: string, householdId: string) {
   return queryOptions({
     queryKey: householdKey(churchId, householdId),
     queryFn: async ({ signal }) => {
-      const { data } = await apiClient.GET('/api/church/households/{id}', {
+      const result = await apiClient.GET('/api/church/households/{id}', {
         params: { path: { id: householdId } },
         headers: churchHeaders(churchId),
         signal,
       })
 
-      if (!data) throw new Error('Household response is empty.')
-
-      return data
+      return requireData(result, 'Household')
     },
   })
 }
@@ -459,11 +425,9 @@ type HouseholdRequest = components['schemas']['HouseholdRequest']
 
 /** Starts a household. Without a label, the API names it after the first member's last name. */
 export async function createHousehold(churchId: string, request: HouseholdRequest) {
-  const { data } = await apiClient.POST('/api/church/households', { headers: churchHeaders(churchId), body: request })
+  const result = await apiClient.POST('/api/church/households', { headers: churchHeaders(churchId), body: request })
 
-  if (!data) throw new Error('Household response is empty.')
-
-  return data
+  return requireData(result, 'Household')
 }
 
 /**
@@ -471,15 +435,13 @@ export async function createHousehold(churchId: string, request: HouseholdReques
  * household as the user last saw it: if someone changed it since, the API refuses with 412.
  */
 export async function updateHousehold(churchId: string, householdId: string, version: string, request: HouseholdRequest) {
-  const { data } = await apiClient.PUT('/api/church/households/{id}', {
+  const result = await apiClient.PUT('/api/church/households/{id}', {
     params: { path: { id: householdId }, header: { 'If-Match': `"${version}"` } },
     headers: churchHeaders(churchId),
     body: request,
   })
 
-  if (!data) throw new Error('Household response is empty.')
-
-  return data
+  return requireData(result, 'Household')
 }
 
 const INVITATIONS_PAGE_SIZE = 50
@@ -528,25 +490,21 @@ export function latestInvitationQuery(churchId: string, personId: string) {
 
 /** Emails `request.email` a link to use the church as this person; any earlier open invitation for them is revoked. */
 export async function invitePerson(churchId: string, personId: string, request: InvitationRequest) {
-  const { data } = await apiClient.POST('/api/church/people/{personId}/invitations', {
+  const result = await apiClient.POST('/api/church/people/{personId}/invitations', {
     params: { path: { personId } },
     headers: churchHeaders(churchId),
     body: request,
   })
 
-  if (!data) throw new Error('Invitation response is empty.')
-
-  return data
+  return requireData(result, 'Invitation')
 }
 
 /** Revokes a pending invitation so its link stops working. */
 export async function revokeInvitation(churchId: string, invitationId: string) {
-  const { data } = await apiClient.POST('/api/church/invitations/{invitationId}/revoke', {
+  const result = await apiClient.POST('/api/church/invitations/{invitationId}/revoke', {
     params: { path: { invitationId } },
     headers: churchHeaders(churchId),
   })
 
-  if (!data) throw new Error('Invitation response is empty.')
-
-  return data
+  return requireData(result, 'Invitation')
 }

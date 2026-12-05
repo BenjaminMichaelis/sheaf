@@ -12,7 +12,7 @@ import { useSnackbar } from 'notistack'
 import type { components } from '@/api/schema'
 import { Loading, RetryButton } from '@/components/Feedback'
 import { useAuth } from '@/contexts/AuthContext'
-import { apiClient, ApiError, errorText } from '@/services/apiClient'
+import { apiClient, ApiError, errorText, requireData } from '@/services/apiClient'
 import {
   ACCEPT_INVITATION_PATH,
   heldInvitationLink,
@@ -220,11 +220,9 @@ function previewKey(link: InvitationLink | null) {
 }
 
 async function previewInvitation(link: InvitationLink) {
-  const { data } = await apiClient.POST('/api/invitations/preview', { body: link })
+  const result = await apiClient.POST('/api/invitations/preview', { body: link })
 
-  if (!data) throw new Error('Invitation response is empty.')
-
-  return data
+  return requireData(result, 'Invitation')
 }
 
 /** Emails compare without regard to case, as the API matches them (Identity upper-cases both). */
