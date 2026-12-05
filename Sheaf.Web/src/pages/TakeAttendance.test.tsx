@@ -332,6 +332,25 @@ describe('TakeAttendance', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('Invalid tracker input.')
     expect(saved.map(request => request.confirm)).toEqual([false, true])
     expect(screen.getByRole('checkbox', { name: 'Max Member' })).toBeChecked()
+    // Save was disabled while the confirmed save ran, so focus comes back to it only once the dialog has closed.
+    expect(await saveButton()).toHaveFocus()
+  })
+
+  it('TakeAttendance_GoBackFromTheCheck_KeepsTheWarningWhileClosingThenFocusesSave', async () => {
+    const { saved } = mockAttendanceApi({ save: () => confirmation({ existingSessionIds: ['s0'] }) })
+
+    const { user } = renderAttendance()
+
+    await user.click(await screen.findByRole('checkbox', { name: 'Max Member' }))
+    await user.click(await saveButton())
+    const dialog = await screen.findByRole('dialog', { name: 'Check before saving' })
+    await user.click(within(dialog).getByRole('button', { name: 'Go back' }))
+
+    // A closing dialog stays in the page, fading out, until its exit transition ends; it keeps its text meanwhile.
+    expect(within(dialog).getByText(/only if the village met twice/)).toBeInTheDocument()
+    await waitFor(() => expect(dialog).not.toBeInTheDocument())
+    expect(await saveButton()).toHaveFocus()
+    expect(saved.map(request => request.confirm)).toEqual([false])
   })
 
   it('TakeAttendance_SaveAnywayInFlightWithPossibleDuplicate_CannotUseTheMatchMeanwhile', async () => {

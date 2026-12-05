@@ -1,3 +1,4 @@
+import type { RefObject } from 'react'
 import Alert from '@mui/material/Alert'
 import Button from '@mui/material/Button'
 import Dialog from '@mui/material/Dialog'
@@ -30,6 +31,11 @@ interface ConfirmMeetingDialogProps {
   duplicates: PossibleDuplicate[]
   /** Whether the confirmed save is under way; the dialog stays open, and can't be closed, until it is done. */
   saving: boolean
+  /**
+   * Takes focus once the dialog has closed. MUI would return it as the dialog starts closing, but after a confirmed save
+   * fails the dialog closes while this is still disabled for the save, and a disabled button can't take focus.
+   */
+  returnFocusTo: RefObject<HTMLElement | null>
   onUseExisting: (duplicate: PossibleDuplicate, person: PersonMatch) => void
   onSaveAnyway: () => void
   onClose: () => void
@@ -39,9 +45,26 @@ interface ConfirmMeetingDialogProps {
  * Shown when the API asks to confirm a save: another meeting that day, or new people who may already exist. Each match
  * can be chosen instead of creating someone new (#188 UI-DUP-02); nothing is ever merged.
  */
-export default function ConfirmMeetingDialog({ open, groupLabel, sameDay, duplicates, saving, onUseExisting, onSaveAnyway, onClose }: ConfirmMeetingDialogProps) {
+export default function ConfirmMeetingDialog({
+  open,
+  groupLabel,
+  sameDay,
+  duplicates,
+  saving,
+  returnFocusTo,
+  onUseExisting,
+  onSaveAnyway,
+  onClose,
+}: ConfirmMeetingDialogProps) {
   return (
-    <Dialog open={open} onClose={saving ? undefined : onClose} fullWidth maxWidth="sm">
+    <Dialog
+      open={open}
+      onClose={saving ? undefined : onClose}
+      fullWidth
+      maxWidth="sm"
+      disableRestoreFocus
+      slotProps={{ transition: { onExited: () => returnFocusTo.current?.focus() } }}
+    >
       <DialogTitle>Check before saving</DialogTitle>
       <DialogContent>
         {sameDay && (
