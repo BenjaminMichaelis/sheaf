@@ -111,19 +111,8 @@ internal static class AuthEndpoints
                     title: "Church access denied.");
             }
 
-            UserInfo info = await CreateUserInfoAsync(
-                verifiedUser, churchAccess, currentChurch, cancellationToken, result.Selection);
-            principalFactory.SwitchSelection = result.Selection;
-            try
-            {
-                await signInManager.RefreshSignInAsync(verifiedUser);
-            }
-            finally
-            {
-                principalFactory.SwitchSelection = null;
-            }
-
-            return TypedResults.Ok(info);
+            return TypedResults.Ok(await SignInToSelectionAsync(
+                verifiedUser, result.Selection, signInManager, principalFactory, churchAccess, currentChurch, cancellationToken));
         })
         .RequireAuthorization(SheafPolicies.Authenticated)
         .WithMetadata(new ChurchSwitchEndpointMetadata())
@@ -157,6 +146,31 @@ internal static class AuthEndpoints
         .Produces<UserInfo>(StatusCodes.Status200OK);
 
         return app;
+    }
+
+    /// <summary>
+    /// Re-issues the session cookie for <paramref name="selection"/>, which the caller has just checked (a church switch, or
+    /// an accepted invitation), and returns the account as it now stands. The cookie carries the account's current security
+    /// stamp, so a stamp rotated in this request doesn't end the session it re-issues. The endpoint needs
+    /// <see cref="ChurchSwitchEndpointMetadata"/>, so sliding renewal doesn't overwrite the new cookie.
+    /// </summary>
+    internal static async Task<UserInfo> SignInToSelectionAsync(
+        ApplicationUser user, ChurchSelection selection, SignInManager<ApplicationUser> signInManager,
+        ChurchClaimsPrincipalFactory principalFactory, IChurchAccessService churchAccess, ICurrentChurch currentChurch,
+        CancellationToken cancellationToken)
+    {
+        UserInfo info = await CreateUserInfoAsync(user, churchAccess, currentChurch, cancellationToken, selection);
+        principalFactory.SwitchSelection = selection;
+        try
+        {
+            await signInManager.RefreshSignInAsync(user);
+        }
+        finally
+        {
+            principalFactory.SwitchSelection = null;
+        }
+
+        return info;
     }
 
     internal static async Task<UserInfo> CreateUserInfoAsync(

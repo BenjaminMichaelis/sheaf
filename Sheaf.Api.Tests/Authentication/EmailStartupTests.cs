@@ -11,9 +11,7 @@ public class EmailStartupTests
     {
         await using ProductionApiFactory factory = new(keyIdentifier: KeyIdentifier, mailHost: null);
 
-        await Assert.That(() => factory.CreateClient())
-            .Throws<OptionsValidationException>()
-            .WithMessageContaining("Email:Smtp:Host");
+        await AssertInvalidEmailOption(factory, "Email:Smtp:Host");
     }
 
     [Test]
@@ -21,9 +19,26 @@ public class EmailStartupTests
     {
         await using ProductionApiFactory factory = new(keyIdentifier: KeyIdentifier, mailTls: false);
 
-        await Assert.That(() => factory.CreateClient())
-            .Throws<OptionsValidationException>()
-            .WithMessageContaining("Email:Smtp:EnableSsl");
+        await AssertInvalidEmailOption(factory, "Email:Smtp:EnableSsl");
+    }
+
+    [Test]
+    [Arguments(null)]
+    [Arguments("http://client.example")]
+    [Arguments("/relative")]
+    public async Task Startup_ProductionWithoutHttpsWebAppUrl_Fails(string? webAppUrl)
+    {
+        await using ProductionApiFactory factory = new(keyIdentifier: KeyIdentifier, webAppUrl: webAppUrl);
+
+        await AssertInvalidEmailOption(factory, "Email:WebAppUrl");
+    }
+
+    private static async Task AssertInvalidEmailOption(ProductionApiFactory factory, string setting)
+    {
+        Exception failure = factory.StartupFailure();
+
+        await Assert.That(failure).IsTypeOf<OptionsValidationException>();
+        await Assert.That(failure.Message).Contains(setting);
     }
 
     [Test]

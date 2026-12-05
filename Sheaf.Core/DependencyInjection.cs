@@ -21,6 +21,7 @@ public static class DependencyInjection
             builder.Services.AddSheafDatabase(connectionString);
             builder.Services.AddScoped<ChurchMembershipDirectory>();
             builder.Services.AddScoped<IChurchAccessService, ChurchAccessService>();
+            builder.Services.AddScoped<IInvitationAcceptance, InvitationAcceptance>();
 
             if (builder.Environment.IsDevelopment())
             {

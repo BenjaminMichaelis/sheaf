@@ -11,6 +11,7 @@ import {
 } from '@/types'
 import { apiClient, ApiError, EMAIL_NOT_CONFIRMED } from '@/services/apiClient'
 import { isOtherChurchQuery } from '@/services/churchQueries'
+import type { InvitationLink } from '@/utils/invitationLink'
 
 interface AuthContextType {
   user: UserInfo | null
@@ -34,6 +35,8 @@ interface AuthContextType {
   refreshUser: () => Promise<void>
   /** Selects another of the account's churches; the API re-issues the session for it. */
   switchChurch: (churchId: string) => Promise<void>
+  /** Accepts an invitation as the signed-in account and acts in its church. Throws an {@link ApiError} when refused. */
+  acceptInvitation: (link: InvitationLink) => Promise<void>
 }
 
 const PENDING_VERIFICATION_LIFETIME_MS = 10 * 60 * 1000
@@ -183,6 +186,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(data)
   }, [keepOnlyChurchOf])
 
+  const acceptInvitation = useCallback(async (link: InvitationLink) => {
+    const { data } = await apiClient.POST('/api/invitations/accept', { body: link })
+
+    if (data === undefined) {
+      throw new Error('Invitation response is empty')
+    }
+
+    // The session now acts in another church, possibly with a new role, so nothing cached before may be shown.
+    queryClient.clear()
+    setUser(data)
+  }, [queryClient])
+
   const clearPendingVerification = useCallback(() => setPendingVerification(null), [])
 
   // A new object restarts the expiry effect above.
@@ -208,6 +223,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       logout,
       refreshUser,
       switchChurch,
+      acceptInvitation,
     }),
     [
       user,
@@ -223,6 +239,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       logout,
       refreshUser,
       switchChurch,
+      acceptInvitation,
     ],
   )
 

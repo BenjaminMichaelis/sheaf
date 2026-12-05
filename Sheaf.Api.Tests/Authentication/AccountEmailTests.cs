@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -915,24 +914,4 @@ public partial class AccountEmailTests : InMemoryApiTest
 
     [GeneratedRegex(@"\b\d{6}\b")]
     private static partial Regex CodePattern();
-
-    private sealed class CapturingOutbox : IEmailOutbox
-    {
-        private readonly ConcurrentQueue<EmailMessage> _messages = new();
-
-        public IReadOnlyList<EmailMessage> Messages => [.. _messages];
-
-        public ValueTask EnqueueAsync(EmailMessage message, CancellationToken cancellationToken = default)
-        {
-            _messages.Enqueue(message);
-            return ValueTask.CompletedTask;
-        }
-
-        public IReadOnlyList<EmailMessage> To(string email) =>
-            [.. _messages.Where(message => string.Equals(message.To, email, StringComparison.OrdinalIgnoreCase))];
-
-        public EmailMessage Single(string email) => To(email) is [var only]
-            ? only
-            : throw new InvalidOperationException($"Expected one email to {email}, found {To(email).Count}.");
-    }
 }

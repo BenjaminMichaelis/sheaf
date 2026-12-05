@@ -11,6 +11,7 @@ import { useAuth } from '@/contexts/AuthContext'
 import { apiClient } from '@/services/apiClient'
 import { passwordMismatch } from '@/services/passwords'
 import { CodeField, NewPasswordFields } from '@/components/AccountFields'
+import { pathAfterSignIn } from '@/utils/invitationLink'
 
 /**
  * Finishes sign-up, or a sign-in the server held back, with the six-digit code from the email. After a reload, or
@@ -28,8 +29,9 @@ export default function VerifyEmail() {
   const { enqueueSnackbar } = useSnackbar()
   const knowsCredentials = pendingVerification !== null
 
+  // Verifying signs in, which can re-render here before the navigation below lands; both must go to the same place.
   if (user?.isAuthenticated) {
-    return <Navigate to="/" replace />
+    return <Navigate to={pathAfterSignIn()} replace />
   }
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -52,7 +54,7 @@ export default function VerifyEmail() {
         code,
       })
       enqueueSnackbar('Email verified', { variant: 'success' })
-      navigate('/', { replace: true })
+      navigate(pathAfterSignIn(), { replace: true })
     } catch (error) {
       enqueueSnackbar(error instanceof Error ? error.message : 'Verification failed', { variant: 'error' })
     } finally {

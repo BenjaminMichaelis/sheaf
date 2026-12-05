@@ -35,6 +35,18 @@ export class ChurchConflictError extends ApiError {
   }
 }
 
+/**
+ * What to tell the user about a failed request: a refusal's title and detail together, or otherwise the error's message,
+ * which for a validation problem already lists each field's error.
+ */
+export function errorText(error: Error): string {
+  if (error instanceof ApiError && error.problem?.title && !error.problem.errors) {
+    return [error.problem.title, error.problem.detail].filter(Boolean).join(' ')
+  }
+
+  return error.message
+}
+
 let activeChurchId: string | null = null
 const conflictListeners = new Set<() => void>()
 

@@ -43,6 +43,8 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser>, Tenancy.
 
     public DbSet<Attendance> Attendances => Set<Attendance>();
 
+    public DbSet<ChurchInvitation> ChurchInvitations => Set<ChurchInvitation>();
+
     public DbSet<ChurchIntegration> ChurchIntegrations => Set<ChurchIntegration>();
 
     public DbSet<IntegrationTenantLink> IntegrationTenantLinks => Set<IntegrationTenantLink>();
@@ -127,6 +129,29 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser>, Tenancy.
             entity.HasOne<Person>().WithMany().HasForeignKey(dismissal => dismissal.OtherPersonId).OnDelete(DeleteBehavior.Restrict);
             entity.HasIndex(dismissal => new { dismissal.ChurchId, dismissal.PersonId, dismissal.OtherPersonId }).IsUnique();
             entity.ToTable(table => table.HasCheckConstraint("CK_PersonDuplicateDismissals_Pair", "[PersonId] <> [OtherPersonId]"));
+        });
+        builder.Entity<ChurchInvitation>(entity =>
+        {
+            entity.HasOne<Church>().WithMany().HasForeignKey(invitation => invitation.ChurchId)
+                .OnDelete(DeleteBehavior.Restrict).IsRequired();
+            entity.HasOne<Person>().WithMany().HasForeignKey(invitation => invitation.PersonId)
+                .OnDelete(DeleteBehavior.Restrict);
+            entity.Property(invitation => invitation.TokenHash).IsFixedLength();
+            entity.HasIndex(invitation => new { invitation.ChurchId, invitation.TokenHash }).IsUnique();
+            // One open invitation per person, even when two Admins invite at once.
+            entity.HasIndex(invitation => new { invitation.ChurchId, invitation.PersonId }).IsUnique()
+                .HasFilter("[IsOpen] = CAST(1 AS bit)");
+            entity.ToTable(table =>
+            {
+                table.HasCheckConstraint("CK_ChurchInvitations_Accepted",
+                    "([AcceptedAt] IS NULL AND [AcceptedByUserId] IS NULL) OR ([AcceptedAt] IS NOT NULL AND [AcceptedByUserId] IS NOT NULL)");
+                table.HasCheckConstraint("CK_ChurchInvitations_Revoked",
+                    "([RevokedAt] IS NULL AND [RevokedByUserId] IS NULL) OR ([RevokedAt] IS NOT NULL AND [RevokedByUserId] IS NOT NULL)");
+                // Accepted and revoked are final and exclusive, and neither leaves the invitation open.
+                table.HasCheckConstraint("CK_ChurchInvitations_Closed",
+                    "([AcceptedAt] IS NULL OR [RevokedAt] IS NULL) AND ([IsOpen] = CAST(0 AS bit) OR ([AcceptedAt] IS NULL AND [RevokedAt] IS NULL))");
+                table.HasCheckConstraint("CK_ChurchInvitations_Expires", "[ExpiresAt] > [InvitedAt]");
+            });
         });
         builder.Entity<Household>().HasOne<Church>().WithMany().HasForeignKey(household => household.ChurchId)
             .OnDelete(DeleteBehavior.Restrict).IsRequired();
