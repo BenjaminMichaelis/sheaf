@@ -1,9 +1,8 @@
 import { Route, Routes } from 'react-router-dom'
-import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import type { components } from '@/api/schema'
-import { CONFIRMATION_REQUIRED_PROBLEM_TYPE, type ConfirmationReasons } from '@/services/apiClient'
-import { json, mockApi, renderApp, signedInUser } from '@/test/renderApp'
+import { confirmation, json, mockApi, problem, renderApp, signedInUser } from '@/test/renderApp'
 import { churchDateOf } from '@/utils/dates'
 import TakeAttendance from './TakeAttendance'
 
@@ -12,8 +11,6 @@ type SessionRequest = components['schemas']['SessionRequest']
 type PersonMatch = components['schemas']['PersonLookupResponse']
 
 type SessionPerson = components['schemas']['SessionPersonResponse']
-
-type ProblemBody = components['schemas']['HttpValidationProblemDetails'] & Partial<ConfirmationReasons>
 
 const TIME_ZONE = 'America/Chicago'
 const settings = { name: 'Church 1', timeZoneId: TIME_ZONE, groupLabel: 'Village', groupLabelPlural: 'Villages' }
@@ -32,12 +29,6 @@ const savedMeeting: components['schemas']['SessionResponse'] = {
   canEdit: true,
   version: 'v',
 }
-
-const problem = (status: number, body: ProblemBody) =>
-  new Response(JSON.stringify({ status, ...body }), { status, headers: { 'content-type': 'application/problem+json' } })
-
-const confirmation = (extensions: Partial<ConfirmationReasons>) =>
-  problem(409, { type: CONFIRMATION_REQUIRED_PROBLEM_TYPE, title: 'This looks like a duplicate.', ...extensions })
 
 interface ApiOptions {
   role?: 'Leader' | 'Staff'
@@ -309,9 +300,15 @@ describe('TakeAttendance', () => {
     await user.click(await screen.findByRole('checkbox', { name: 'Max Member' }))
     await user.click(await saveButton())
     const dialog = await screen.findByRole('dialog', { name: 'Check before saving' })
-    await user.click(within(dialog).getByRole('button', { name: 'Save anyway' }))
-    // A browser moves focus off the disabled button and the dialog's focus trap takes it back, so Escape reaches the
-    // dialog; jsdom leaves focus on the disabled button, whose keys user-event doesn't send, so it goes to the dialog here.
+    // Two clicks in the same tick, before a re-render could disable the button.
+    const saveAnyway = within(dialog).getByRole('button', { name: 'Save anyway' })
+    act(() => {
+      saveAnyway.click()
+      saveAnyway.click()
+    })
+    await waitFor(() => expect(saveAnyway).toBeDisabled())
+    // In a browser, focus leaves the disabled button and the dialog's focus trap moves it to the dialog's wrapper, so
+    // Escape still reaches the dialog. jsdom leaves focus on the disabled button, so the key is sent to the dialog here.
     fireEvent.keyDown(dialog, { key: 'Escape' })
 
     // The dialog stays until the save is done, so it can't be closed, answered differently or sent twice meanwhile.
@@ -323,7 +320,7 @@ describe('TakeAttendance', () => {
   })
 
   it('TakeAttendance_SaveAnywayFails_ClosesTheCheckAndShowsTheServerMessage', async () => {
-    mockAttendanceApi({
+    const { saved } = mockAttendanceApi({
       save: (_, attempt) =>
         attempt === 1 ? confirmation({ existingSessionIds: ['s0'] }) : problem(400, { title: 'Invalid tracker input.' }),
     })
@@ -337,7 +334,52 @@ describe('TakeAttendance', () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Invalid tracker input.')
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(saved.map(request => request.confirm)).toEqual([false, true])
     expect(screen.getByRole('checkbox', { name: 'Max Member' })).toBeChecked()
+  })
+
+  it('TakeAttendance_SaveAnywayInFlightWithPossibleDuplicate_CannotUseTheMatchMeanwhile', async () => {
+    mockAttendanceApi({
+      save: (_, attempt) => (attempt === 1 ? confirmation({ similarPeople: [{ index: 0, matches: [zoe] }] }) : new Promise<Response>(() => {})),
+    })
+
+    const { user } = renderAttendance()
+
+    await user.type(await nameBox(), 'Zoe Visiter')
+    await user.click(await createOption())
+    await user.click(screen.getByRole('button', { name: 'Add' }))
+    await user.click(await saveButton())
+    const dialog = await screen.findByRole('dialog', { name: 'Check before saving' })
+    await user.click(within(dialog).getByRole('button', { name: 'Save anyway' }))
+
+    // Swapping in the match now would change the attendees after the save has already sent them.
+    expect(within(dialog).getByRole('button', { name: 'Use this person: Zoe Visitor' })).toBeDisabled()
+  })
+
+  it('TakeAttendance_SaveAnywayAnsweredWithNewWarnings_ShowsThemInTheCheck', async () => {
+    const { saved } = mockAttendanceApi({
+      save: (_, attempt) =>
+        attempt === 1
+          ? confirmation({ existingSessionIds: ['s0'] })
+          : attempt === 2
+            ? confirmation({ similarPeople: [{ index: 0, matches: [zoe] }] })
+            : json(savedMeeting, 201),
+    })
+
+    const { user } = renderAttendance()
+
+    await user.type(await nameBox(), 'Zoe Visiter')
+    await user.click(await createOption())
+    await user.click(screen.getByRole('button', { name: 'Add' }))
+    await user.click(await saveButton())
+    const dialog = await screen.findByRole('dialog', { name: 'Check before saving' })
+    expect(within(dialog).queryByText('“Zoe Visiter” may already be here')).not.toBeInTheDocument()
+    await user.click(within(dialog).getByRole('button', { name: 'Save anyway' }))
+
+    const again = await screen.findByRole('dialog', { name: 'Check before saving' })
+    expect(await within(again).findByText('“Zoe Visiter” may already be here')).toBeVisible()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(saved.map(request => request.confirm)).toEqual([false, true])
   })
 
   it('TakeAttendance_DateChangedToOneWithoutThem_DoesNotSaveRosterTicksNoLongerShown', async () => {

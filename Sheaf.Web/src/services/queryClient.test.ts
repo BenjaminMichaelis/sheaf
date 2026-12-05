@@ -1,4 +1,4 @@
-import { onlineManager } from '@tanstack/react-query'
+import { MutationObserver, onlineManager } from '@tanstack/react-query'
 import { describe, expect, it, vi } from 'vitest'
 import { ApiError } from './apiClient'
 import { createQueryClient } from './queryClient'
@@ -33,6 +33,18 @@ describe('createQueryClient', () => {
 
     try {
       expect(await attemptsFailingWith(new TypeError('Failed to fetch'))).toBe(1)
+    } finally {
+      onlineManager.setOnline(true)
+    }
+  })
+
+  it('mutate_WhileOffline_FailsInsteadOfWaitingForTheConnection', async () => {
+    onlineManager.setOnline(false)
+
+    try {
+      const save = new MutationObserver(createQueryClient(), { mutationFn: () => Promise.reject(new TypeError('Failed to fetch')) })
+
+      await expect(save.mutate()).rejects.toThrow('Failed to fetch')
     } finally {
       onlineManager.setOnline(true)
     }

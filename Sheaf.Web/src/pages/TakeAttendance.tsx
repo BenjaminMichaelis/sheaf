@@ -9,6 +9,7 @@ import Typography from '@mui/material/Typography'
 import Container from '@mui/material/Container'
 import type { components } from '@/api/schema'
 import AttendeesConfirmDialog from '@/components/attendance/AttendeesConfirmDialog'
+import { useSingleMutate } from '@/hooks/useSingleMutate'
 import AttendeesEditor from '@/components/attendance/AttendeesEditor'
 import { DescriptionField, SaveBar } from '@/components/attendance/MeetingFields'
 import { useAttendees, type NewPerson } from '@/components/attendance/useAttendees'
@@ -101,8 +102,11 @@ function MeetingForm({ churchId, group, timeZoneId }: { churchId: string; group:
       enqueueSnackbar('Attendance saved.', { variant: 'success' })
       navigate(`/groups/${group.id}`)
     },
-    onError: (error, { people }) => attendees.askToConfirm(error, people),
+    onError: (error, { people }) => attendees.handleSaveError(error, people),
   })
+
+  // Recording a meeting twice is the worst duplicate, since a confirmed save skips the same-day check.
+  const send = useSingleMutate(save)
 
   // A request to confirm is answered in the dialog, never shown as an error, even once its warnings are resolved.
   const saveError = save.error !== null && !save.isPending && confirmationReasons(save.error) === null ? save.error.message : null
@@ -159,14 +163,14 @@ function MeetingForm({ churchId, group, timeZoneId }: { churchId: string; group:
           count={attendees.count}
           saving={save.isPending}
           disabled={!dateIsValid || !rosterReady || attendees.count === 0}
-          onSave={() => save.mutate({ confirm: false, people: attendees.newPeople })}
+          onSave={() => send({ confirm: false, people: attendees.newPeople })}
         />
       </Stack>
 
       <AttendeesConfirmDialog
         attendees={attendees}
         saving={save.isPending}
-        onSaveAnyway={() => save.mutate({ confirm: true, people: attendees.newPeople })}
+        onSaveAnyway={() => send({ confirm: true, people: attendees.newPeople })}
       />
     </Container>
   )

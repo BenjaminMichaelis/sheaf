@@ -2,9 +2,8 @@ import { Route, Routes } from 'react-router-dom'
 import { act, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import type { components } from '@/api/schema'
-import { json, mockApi, renderApp, signedInUser } from '@/test/renderApp'
+import { confirmation, json, mockApi, problem, renderApp, signedInUser } from '@/test/renderApp'
 import { formatDate } from '@/utils/dates'
-import { CONFIRMATION_REQUIRED_PROBLEM_TYPE } from '@/services/apiClient'
 import GroupMeetings from './GroupMeetings'
 import Meeting from './Meeting'
 
@@ -36,7 +35,7 @@ interface Correction {
 }
 
 /** Stubs one meeting; `reads` are returned in turn by each GET, and every PUT is recorded. */
-function mockMeetingApi(reads: SessionResponse[], correct: (request: AttendeesRequest) => Response = () => json(meeting())) {
+function mockMeetingApi(reads: SessionResponse[], correct: (request: AttendeesRequest) => Response | Promise<Response> = () => json(meeting())) {
   const corrections: Correction[] = []
   let read = 0
   mockApi({
@@ -63,6 +62,17 @@ function renderMeeting() {
     </Routes>,
     '/groups/g1/meetings/s1',
   )
+}
+
+/** Opens the editor, takes Max off, saves, and presses Save anyway in the check the API asks for; returns the check. */
+async function pressSaveAnyway(user: ReturnType<typeof renderMeeting>['user']) {
+  await user.click(await screen.findByRole('button', { name: 'Correct attendance' }))
+  await user.click(screen.getByRole('checkbox', { name: 'Max Member' }))
+  await user.click(screen.getByRole('button', { name: 'Save correction' }))
+  const dialog = await screen.findByRole('dialog', { name: 'Check before saving' })
+  await user.click(within(dialog).getByRole('button', { name: 'Save anyway' }))
+
+  return dialog
 }
 
 describe('Meeting', () => {
@@ -111,10 +121,7 @@ describe('Meeting', () => {
     const theirs = meeting({ attendees: [lena, max], absent: [], version: 'v2' })
 
     const corrections = mockMeetingApi([meeting(), theirs], () =>
-      new Response(JSON.stringify({ title: 'The resource changed since it was read.', status: 412 }), {
-        status: 412,
-        headers: { 'content-type': 'application/problem+json' },
-      }),
+      problem(412, { title: 'The resource changed since it was read.' }),
     )
 
     const { user } = renderMeeting()
@@ -160,14 +167,11 @@ describe('Meeting', () => {
   })
 
   it('Meeting_CorrectionAddsSomeoneWhoMayExist_UsesTheChosenMatchWithoutShowingAnError', async () => {
-    const zoeMatch = { ...zoe, householdLabel: null, groups: null }
+    const zoeMatch = { ...zoe, householdLabel: null, groups: null, inHousehold: false }
 
     const corrections = mockMeetingApi([meeting()], request =>
       request.newPeople?.length
-        ? new Response(
-            JSON.stringify({ type: CONFIRMATION_REQUIRED_PROBLEM_TYPE, title: 'This looks like a duplicate.', status: 409, similarPeople: [{ index: 0, matches: [zoeMatch] }] }),
-            { status: 409, headers: { 'content-type': 'application/problem+json' } },
-          )
+        ? confirmation({ similarPeople: [{ index: 0, matches: [zoeMatch] }] })
         : json(meeting({ attendees: [lena, zoe], version: 'v2' })),
     )
 
@@ -188,6 +192,32 @@ describe('Meeting', () => {
 
     expect(await screen.findByText('Attendance corrected.')).toBeInTheDocument()
     expect(corrections[1]?.request).toMatchObject({ personIds: [lena.id, zoe.id], newPeople: [], confirm: false })
+  })
+
+  it('Meeting_SaveAnywayInFlight_KeepsTheCheckOpenAndLocked', async () => {
+    const corrections = mockMeetingApi([meeting()], request =>
+      request.confirm ? new Promise<Response>(() => {}) : confirmation({ existingSessionIds: ['s0'] }),
+    )
+
+    const { user } = renderMeeting()
+    const dialog = await pressSaveAnyway(user)
+
+    expect(dialog).toBeVisible()
+    expect(within(dialog).getByRole('button', { name: 'Go back' })).toBeDisabled()
+    expect(within(dialog).getByRole('button', { name: 'Save anyway' })).toBeDisabled()
+    expect(corrections.map(correction => correction.request.confirm)).toEqual([false, true])
+  })
+
+  it('Meeting_SaveAnywayChangedElsewhere_ClosesTheCheckAndSaysSo', async () => {
+    mockMeetingApi([meeting()], request =>
+      request.confirm ? problem(412, { title: 'The resource changed since it was read.' }) : confirmation({ existingSessionIds: ['s0'] }),
+    )
+
+    const { user } = renderMeeting()
+    await pressSaveAnyway(user)
+
+    expect(await screen.findByText(/Someone changed this meeting since you opened it/)).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
   })
 
   it('Meeting_SearchFindsSomeoneAlreadyChosen_ListsThemOnce', async () => {
@@ -225,7 +255,7 @@ describe('Meeting', () => {
 
   it('Meeting_CorrectionWindowEndsWhileEditing_ClosesTheEditorAndSaysSo', async () => {
     mockMeetingApi([meeting(), meeting({ canEdit: false })], () =>
-      new Response(JSON.stringify({ title: 'Access denied.', status: 403 }), { status: 403, headers: { 'content-type': 'application/problem+json' } }),
+      problem(403, { title: 'Access denied.' }),
     )
     const { user } = renderMeeting()
 
@@ -261,10 +291,7 @@ describe('Meeting', () => {
 
   it('Meeting_ReloadedVersionCanNoLongerBeCorrected_ClosesTheEditorAndSaysSo', async () => {
     mockMeetingApi([meeting(), meeting({ canEdit: false, version: 'v2' })], () =>
-      new Response(JSON.stringify({ title: 'The resource changed since it was read.', status: 412 }), {
-        status: 412,
-        headers: { 'content-type': 'application/problem+json' },
-      }),
+      problem(412, { title: 'The resource changed since it was read.' }),
     )
     const { user } = renderMeeting()
 
@@ -285,9 +312,9 @@ describe('Meeting', () => {
       'GET /api/church/settings': () => json(settings),
       'GET /api/church/groups/g1': () => json(village),
       'GET /api/church/groups/g1/sessions/s1': () =>
-        ++reads === 1 ? json(meeting()) : new Response(JSON.stringify({ title: 'Resource not found.', status: 404 }), { status: 404, headers: { 'content-type': 'application/problem+json' } }),
+        ++reads === 1 ? json(meeting()) : problem(404, { title: 'Resource not found.' }),
       'PUT /api/church/groups/g1/sessions/s1': () =>
-        new Response(JSON.stringify({ title: 'The resource changed since it was read.', status: 412 }), { status: 412, headers: { 'content-type': 'application/problem+json' } }),
+        problem(412, { title: 'The resource changed since it was read.' }),
     })
     const { user } = renderMeeting()
 

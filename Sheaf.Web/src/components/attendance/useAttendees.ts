@@ -94,7 +94,7 @@ export function useAttendees(listed: readonly Named[], initiallyPresent: readonl
    * sent, which its warnings point into. Any other error closes it, so a confirmed save that fails shows its error on
    * the page.
    */
-  const askToConfirm = (error: Error, people: readonly NewPerson[]) => {
+  const handleSaveError = (error: Error, people: readonly NewPerson[]) => {
     const reasons = confirmationReasons(error)
 
     if (reasons === null) {
@@ -126,7 +126,7 @@ export function useAttendees(listed: readonly Named[], initiallyPresent: readonl
     addNewPerson,
     removeNewPerson,
     chooseExisting,
-    askToConfirm,
+    handleSaveError,
     closeConfirmation: () => setConfirmation(null),
   }
 }

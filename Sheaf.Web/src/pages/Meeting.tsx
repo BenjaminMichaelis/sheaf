@@ -16,6 +16,7 @@ import Typography from '@mui/material/Typography'
 import Container from '@mui/material/Container'
 import type { components } from '@/api/schema'
 import AttendeesConfirmDialog from '@/components/attendance/AttendeesConfirmDialog'
+import { useSingleMutate } from '@/hooks/useSingleMutate'
 import AttendeesEditor from '@/components/attendance/AttendeesEditor'
 import { DescriptionField, SaveBar } from '@/components/attendance/MeetingFields'
 import { useAttendees, type NewPerson } from '@/components/attendance/useAttendees'
@@ -205,9 +206,12 @@ function CorrectMeeting({ churchId, groupId, meeting, onReloaded, onDone }: Corr
         return
       }
 
-      attendees.askToConfirm(error, people)
+      attendees.handleSaveError(error, people)
     },
   })
+
+  // Recording a meeting twice is the worst duplicate, since a confirmed save skips the same-day check.
+  const send = useSingleMutate(save)
 
   function closeAsNoLongerCorrectable() {
     onDone('title')
@@ -258,7 +262,7 @@ function CorrectMeeting({ churchId, groupId, meeting, onReloaded, onDone }: Corr
         saving={save.isPending}
         // Everyone may be taken off, so zero present is allowed.
         disabled={changedElsewhere}
-        onSave={() => save.mutate({ confirm: false, people: attendees.newPeople })}
+        onSave={() => send({ confirm: false, people: attendees.newPeople })}
       >
         <Button onClick={() => onDone('correct')} disabled={save.isPending}>
           Cancel
@@ -268,7 +272,7 @@ function CorrectMeeting({ churchId, groupId, meeting, onReloaded, onDone }: Corr
       <AttendeesConfirmDialog
         attendees={attendees}
         saving={save.isPending}
-        onSaveAnyway={() => save.mutate({ confirm: true, people: attendees.newPeople })}
+        onSaveAnyway={() => send({ confirm: true, people: attendees.newPeople })}
       />
     </Stack>
   )
