@@ -2,16 +2,20 @@ import type { ReactElement } from 'react'
 import { MemoryRouter } from 'react-router-dom'
 import { SnackbarProvider } from 'notistack'
 import { QueryClientProvider } from '@tanstack/react-query'
-import { render } from '@testing-library/react'
+import { act, render } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { vi } from 'vitest'
+import type { components } from '@/api/schema'
 import type { UserInfo } from '@/types'
 import AppThemeProvider from '@/components/AppThemeProvider'
 import { AuthProvider } from '@/contexts/AuthContext'
 import { ChurchProvider } from '@/contexts/ChurchContext'
+import { CONFIRMATION_REQUIRED_PROBLEM_TYPE, type ConfirmationReasons } from '@/services/apiClient'
 import { createQueryClient } from '@/services/queryClient'
 
 export type ChurchRole = NonNullable<UserInfo['currentChurch']>['role']
+
+type ProblemBody = components['schemas']['HttpValidationProblemDetails'] & Partial<ConfirmationReasons>
 
 export const FIRST_CHURCH = '019a0000-0000-7000-8000-000000000001'
 export const SECOND_CHURCH = '019a0000-0000-7000-8000-000000000002'
@@ -35,6 +39,22 @@ type Handler = (request: Request) => Response | Promise<Response>
 
 export const json = <T,>(body: T, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
+
+/** Clicks `button` twice in one tick, before a re-render could disable it, as a fast double click can. */
+export function clickTwiceInOneTick(button: HTMLElement) {
+  act(() => {
+    button.click()
+    button.click()
+  })
+}
+
+/** A Problem Details answer, as the API sends refusals. */
+export const problem = (status: number, body: ProblemBody) =>
+  new Response(JSON.stringify({ status, ...body }), { status, headers: { 'content-type': 'application/problem+json' } })
+
+/** The API asking to confirm a meeting save: another meeting that day, or new people who may already exist. */
+export const confirmation = (reasons: Partial<ConfirmationReasons>) =>
+  problem(409, { type: CONFIRMATION_REQUIRED_PROBLEM_TYPE, title: 'This looks like a duplicate.', ...reasons })
 
 /**
  * Answers fetches by "METHOD /path" (path without the query string). Unknown requests fail the test with 404 so

@@ -1,9 +1,8 @@
 import { Route, Routes } from 'react-router-dom'
-import { screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import type { components } from '@/api/schema'
-import { CONFIRMATION_REQUIRED_PROBLEM_TYPE, type ConfirmationReasons } from '@/services/apiClient'
-import { json, mockApi, renderApp, signedInUser } from '@/test/renderApp'
+import { clickTwiceInOneTick, confirmation, json, mockApi, problem, renderApp, signedInUser } from '@/test/renderApp'
 import { churchDateOf } from '@/utils/dates'
 import TakeAttendance from './TakeAttendance'
 
@@ -12,8 +11,6 @@ type SessionRequest = components['schemas']['SessionRequest']
 type PersonMatch = components['schemas']['PersonLookupResponse']
 
 type SessionPerson = components['schemas']['SessionPersonResponse']
-
-type ProblemBody = components['schemas']['HttpValidationProblemDetails'] & Partial<ConfirmationReasons>
 
 const TIME_ZONE = 'America/Chicago'
 const settings = { name: 'Church 1', timeZoneId: TIME_ZONE, groupLabel: 'Village', groupLabelPlural: 'Villages' }
@@ -32,12 +29,6 @@ const savedMeeting: components['schemas']['SessionResponse'] = {
   canEdit: true,
   version: 'v',
 }
-
-const problem = (status: number, body: ProblemBody) =>
-  new Response(JSON.stringify({ status, ...body }), { status, headers: { 'content-type': 'application/problem+json' } })
-
-const confirmation = (extensions: Partial<ConfirmationReasons>) =>
-  problem(409, { type: CONFIRMATION_REQUIRED_PROBLEM_TYPE, title: 'This looks like a duplicate.', ...extensions })
 
 interface ApiOptions {
   role?: 'Leader' | 'Staff'
@@ -299,7 +290,7 @@ describe('TakeAttendance', () => {
     expect(saved.map(request => request.confirm)).toEqual([false, true])
   })
 
-  it('TakeAttendance_SaveAnywayInFlight_SendsOnlyOneConfirmedRequest', async () => {
+  it('TakeAttendance_SaveAnywayInFlight_StaysOpenAndSendsOnlyOneConfirmedRequest', async () => {
     const { saved } = mockAttendanceApi({
       save: (_, attempt) => (attempt === 1 ? confirmation({ existingSessionIds: ['s0'] }) : new Promise<Response>(() => {})),
     })
@@ -309,10 +300,82 @@ describe('TakeAttendance', () => {
     await user.click(await screen.findByRole('checkbox', { name: 'Max Member' }))
     await user.click(await saveButton())
     const dialog = await screen.findByRole('dialog', { name: 'Check before saving' })
+    const saveAnyway = within(dialog).getByRole('button', { name: 'Save anyway' })
+    clickTwiceInOneTick(saveAnyway)
+    await waitFor(() => expect(saveAnyway).toBeDisabled())
+    // In a browser, focus leaves the disabled button and the dialog's focus trap moves it to the dialog's wrapper, so
+    // Escape still reaches the dialog. jsdom leaves focus on the disabled button, so the key is sent to the dialog here.
+    fireEvent.keyDown(dialog, { key: 'Escape' })
+
+    // The dialog stays until the save is done, so it can't be closed, answered differently or sent twice meanwhile.
+    // Visible, not just present: a closing dialog stays in the page, faded out, until its exit transition ends.
+    expect(screen.getByRole('dialog', { name: 'Check before saving' })).toBeVisible()
+    expect(within(dialog).getByRole('button', { name: 'Go back' })).toBeDisabled()
+    expect(within(dialog).getByRole('button', { name: 'Save anyway' })).toBeDisabled()
+    expect(saved.map(request => request.confirm)).toEqual([false, true])
+  })
+
+  it('TakeAttendance_SaveAnywayFails_ClosesTheCheckAndShowsTheServerMessage', async () => {
+    const { saved } = mockAttendanceApi({
+      save: (_, attempt) =>
+        attempt === 1 ? confirmation({ existingSessionIds: ['s0'] }) : problem(400, { title: 'Invalid tracker input.' }),
+    })
+
+    const { user } = renderAttendance()
+
+    await user.click(await screen.findByRole('checkbox', { name: 'Max Member' }))
+    await user.click(await saveButton())
+    const dialog = await screen.findByRole('dialog', { name: 'Check before saving' })
     await user.click(within(dialog).getByRole('button', { name: 'Save anyway' }))
 
-    // The dialog closes on Save anyway, so the page's own Save button must refuse a second press while it is sent.
-    expect(await saveButton()).toBeDisabled()
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(screen.getByRole('alert')).toHaveTextContent('Invalid tracker input.')
+    expect(saved.map(request => request.confirm)).toEqual([false, true])
+    expect(screen.getByRole('checkbox', { name: 'Max Member' })).toBeChecked()
+  })
+
+  it('TakeAttendance_SaveAnywayInFlightWithPossibleDuplicate_CannotUseTheMatchMeanwhile', async () => {
+    mockAttendanceApi({
+      save: (_, attempt) => (attempt === 1 ? confirmation({ similarPeople: [{ index: 0, matches: [zoe] }] }) : new Promise<Response>(() => {})),
+    })
+
+    const { user } = renderAttendance()
+
+    await user.type(await nameBox(), 'Zoe Visiter')
+    await user.click(await createOption())
+    await user.click(screen.getByRole('button', { name: 'Add' }))
+    await user.click(await saveButton())
+    const dialog = await screen.findByRole('dialog', { name: 'Check before saving' })
+    await user.click(within(dialog).getByRole('button', { name: 'Save anyway' }))
+
+    // Swapping in the match now would change the attendees after the save has already sent them.
+    expect(within(dialog).getByRole('button', { name: 'Use this person: Zoe Visitor' })).toBeDisabled()
+  })
+
+  it('TakeAttendance_SaveAnywayAnsweredWithNewWarnings_ShowsThemInTheCheck', async () => {
+    const { saved } = mockAttendanceApi({
+      save: (_, attempt) =>
+        attempt === 1
+          ? confirmation({ existingSessionIds: ['s0'] })
+          : attempt === 2
+            ? confirmation({ similarPeople: [{ index: 0, matches: [zoe] }] })
+            : json(savedMeeting, 201),
+    })
+
+    const { user } = renderAttendance()
+
+    await user.type(await nameBox(), 'Zoe Visiter')
+    await user.click(await createOption())
+    await user.click(screen.getByRole('button', { name: 'Add' }))
+    await user.click(await saveButton())
+    const dialog = await screen.findByRole('dialog', { name: 'Check before saving' })
+    expect(within(dialog).queryByText('“Zoe Visiter” may already be here')).not.toBeInTheDocument()
+    await user.click(within(dialog).getByRole('button', { name: 'Save anyway' }))
+
+    const again = await screen.findByRole('dialog', { name: 'Check before saving' })
+    expect(await within(again).findByText('“Zoe Visiter” may already be here')).toBeVisible()
+    // The open dialog hides the page from the accessibility tree, so look for the error's text itself.
+    expect(screen.queryByText('This looks like a duplicate.')).not.toBeInTheDocument()
     expect(saved.map(request => request.confirm)).toEqual([false, true])
   })
 
@@ -360,9 +423,9 @@ describe('TakeAttendance', () => {
     const { user } = renderAttendance()
 
     await user.click(await screen.findByRole('checkbox', { name: 'Max Member' }))
-    await user.click(await saveButton())
+    clickTwiceInOneTick(await saveButton())
 
-    // A disabled button can't be pressed again, so the meeting is sent once.
+    // Once disabled, the button can't be pressed again either.
     expect(await saveButton()).toBeDisabled()
     expect(saved).toHaveLength(1)
   })

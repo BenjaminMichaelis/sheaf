@@ -21,6 +21,7 @@ import { DescriptionField, SaveBar } from '@/components/attendance/MeetingFields
 import { useAttendees, type NewPerson } from '@/components/attendance/useAttendees'
 import { Loading, RetryButton } from '@/components/Feedback'
 import { useChurch } from '@/contexts/ChurchContext'
+import { useSingleMutate } from '@/hooks/useSingleMutate'
 import { ApiError, confirmationReasons } from '@/services/apiClient'
 import { correctMeeting, groupQuery, meetingQuery, meetingsQuery } from '@/services/churchQueries'
 import { formatDate } from '@/utils/dates'
@@ -205,9 +206,12 @@ function CorrectMeeting({ churchId, groupId, meeting, onReloaded, onDone }: Corr
         return
       }
 
-      attendees.askToConfirm(error, people)
+      attendees.handleSaveError(error, people)
     },
   })
+
+  // A second correction sent against the same version would be refused as changed elsewhere.
+  const send = useSingleMutate(save)
 
   function closeAsNoLongerCorrectable() {
     onDone('title')
@@ -258,7 +262,7 @@ function CorrectMeeting({ churchId, groupId, meeting, onReloaded, onDone }: Corr
         saving={save.isPending}
         // Everyone may be taken off, so zero present is allowed.
         disabled={changedElsewhere}
-        onSave={() => save.mutate({ confirm: false, people: attendees.newPeople })}
+        onSave={() => send({ confirm: false, people: attendees.newPeople })}
       >
         <Button onClick={() => onDone('correct')} disabled={save.isPending}>
           Cancel
@@ -268,7 +272,7 @@ function CorrectMeeting({ churchId, groupId, meeting, onReloaded, onDone }: Corr
       <AttendeesConfirmDialog
         attendees={attendees}
         saving={save.isPending}
-        onSaveAnyway={() => save.mutate({ confirm: true, people: attendees.newPeople })}
+        onSaveAnyway={() => send({ confirm: true, people: attendees.newPeople })}
       />
     </Stack>
   )
