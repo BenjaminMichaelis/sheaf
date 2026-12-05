@@ -904,5 +904,4 @@ public class AccountEmailTests : InMemoryApiTest
         });
         return user;
     }
-
 }

@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Security.Claims;
 
 using Microsoft.AspNetCore.Identity;
@@ -40,13 +39,17 @@ internal sealed class ChurchSessions(
 
     /// <summary>
     /// Moves the session to <paramref name="selection"/>, which the caller has just checked and made the request's church
-    /// (a church switch, or an accepted invitation). The cookie carries the account's current security stamp, so a stamp rotated in this request
-    /// doesn't end the session it re-issues. The endpoint needs <see cref="ChurchSwitchEndpointMetadata"/> so a switch it
+    /// (a church switch, or an accepted invitation). The cookie carries the account's current security stamp, so a stamp
+    /// rotated in this request doesn't end the session it re-issues. The endpoint needs <see cref="ChurchSwitchEndpointMetadata"/> so a switch it
     /// refuses doesn't renew the old cookie; a switch that succeeds signs in, and the cookie handler never renews over that.
     /// </summary>
     public async Task<UserInfo> SwitchToChurchAsync(ApplicationUser user, ChurchSelection selection, CancellationToken cancellationToken)
     {
-        Debug.Assert(currentChurch.ChurchId == selection.ChurchId, "The caller makes the selection the request's church first.");
+        if (currentChurch.ChurchId != selection.ChurchId)
+        {
+            throw new InvalidOperationException("Make the selection the request's church before switching the session to it.");
+        }
+
         principalFactory.SwitchSelection = selection;
         try
         {
