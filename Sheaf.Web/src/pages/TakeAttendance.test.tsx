@@ -328,8 +328,8 @@ describe('TakeAttendance', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Check before saving' })
     await user.click(within(dialog).getByRole('button', { name: 'Save anyway' }))
 
-    expect(await screen.findByRole('alert')).toHaveTextContent('Invalid tracker input.')
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(screen.getByRole('alert')).toHaveTextContent('Invalid tracker input.')
     expect(saved.map(request => request.confirm)).toEqual([false, true])
     expect(screen.getByRole('checkbox', { name: 'Max Member' })).toBeChecked()
   })
@@ -374,7 +374,8 @@ describe('TakeAttendance', () => {
 
     const again = await screen.findByRole('dialog', { name: 'Check before saving' })
     expect(await within(again).findByText('“Zoe Visiter” may already be here')).toBeVisible()
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    // The open dialog hides the page from the accessibility tree, so look for the error's text itself.
+    expect(screen.queryByText('This looks like a duplicate.')).not.toBeInTheDocument()
     expect(saved.map(request => request.confirm)).toEqual([false, true])
   })
 
