@@ -10,7 +10,8 @@ using Sheaf.Data;
 namespace Sheaf.Core.Authentication;
 
 /// <summary>
-/// Six-digit codes for email confirmation, password reset and email change, stored per account and purpose.
+/// Six-digit codes for email confirmation and email change, stored per account and purpose. Password reset uses a link
+/// instead (<see cref="PasswordResetTokenProvider"/>).
 /// </summary>
 /// <remarks>
 /// <para>

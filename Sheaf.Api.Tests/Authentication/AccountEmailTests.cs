@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -24,6 +25,9 @@ public class AccountEmailTests : InMemoryApiTest
     private const string ThirdPassword = "Account-third-Password3!";
     private const string CookieName = "__Host-sheaf";
     private const string EmailNotConfirmed = "tag:sheaf,2026:problems/email-not-confirmed";
+
+    /// <summary>README: the wait between reset links doubles up to half an hour.</summary>
+    private static readonly TimeSpan MaxResetLinkWait = TimeSpan.FromMinutes(30);
     private readonly CapturingOutbox _outbox = new();
 
     protected override void ConfigureTestServices(IServiceCollection services)
@@ -31,6 +35,15 @@ public class AccountEmailTests : InMemoryApiTest
         base.ConfigureTestServices(services);
         services.RemoveAll<IEmailOutbox>();
         services.AddSingleton<IEmailOutbox>(_outbox);
+    }
+
+    // The per-IP limiter runs on the real clock while these tests move a fake one, so a test that acts out a stranger's
+    // many requests would hit it first. RequestSecurityTests covers the limiter. Startup reads the limit while building
+    // the app, so it is set as a host setting rather than test configuration, which is applied later.
+    protected override void ConfigureWebHostBuilder(IWebHostBuilder builder)
+    {
+        base.ConfigureWebHostBuilder(builder);
+        builder.UseSetting("Authentication:RateLimit:PermitLimit", "1000");
     }
 
     [Test]
@@ -80,6 +93,21 @@ public class AccountEmailTests : InMemoryApiTest
         {
             await Assert.That(errors.TryGetProperty(field, out _)).IsTrue().Because(field);
         }
+        await Assert.That(_outbox.Messages).IsEmpty();
+    }
+
+    [Test]
+    public async Task Register_DisplayNameFormOfAnAddress_Returns400AndSendsNothing()
+    {
+        // MimeKit would deliver "Any text <victim@…>" to victim@…, so each variant would be another account mailing one
+        // mailbox, past the per-account limits, with the attacker's text as the recipient's name.
+        using HttpClient client = CreateClient();
+        string victim = NewEmail();
+
+        using HttpResponseMessage response = await RegisterAsync(client, $"Your account is locked <{victim}>", Password);
+
+        await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
+        await Assert.That((await ErrorsAsync(response)).TryGetProperty(nameof(RegisterRequest.Email), out _)).IsTrue();
         await Assert.That(_outbox.Messages).IsEmpty();
     }
 
@@ -517,7 +545,7 @@ public class AccountEmailTests : InMemoryApiTest
     }
 
     [Test]
-    public async Task ForgotPassword_TwiceWithinAMinute_SendsOneCode()
+    public async Task ForgotPassword_TwiceWithinAMinute_SendsOneLink()
     {
         using HttpClient client = CreateClient();
         ApplicationUser user = await CreateUserAsync(confirmed: true);
@@ -529,40 +557,151 @@ public class AccountEmailTests : InMemoryApiTest
     }
 
     [Test]
-    public async Task ResetPassword_EmailedCode_ChangesPasswordAndVerifiesEmail()
+    public async Task ForgotPassword_RequestedOverAndOver_WaitDoublesUpToHalfAnHour()
+    {
+        using HttpClient client = CreateClient();
+        ApplicationUser user = await CreateUserAsync(confirmed: true);
+        List<int> waits = [];
+
+        // Asks every minute for four hours, and records how many minutes passed before each link after the first.
+        int minutesSinceLink = 0;
+        for (int minute = 0; minute < 240; minute++, minutesSinceLink++)
+        {
+            int before = _outbox.To(Address(user)).Count;
+            using (await ForgotAsync(client, Address(user))) { }
+            if (_outbox.To(Address(user)).Count > before)
+            {
+                if (minute > 0)
+                {
+                    waits.Add(minutesSinceLink);
+                }
+                minutesSinceLink = 0;
+            }
+            Time.Advance(TimeSpan.FromMinutes(1));
+        }
+
+        await Assert.That(string.Join(", ", waits)).IsEqualTo("1, 2, 4, 8, 16, 30, 30, 30, 30, 30, 30");
+        // The owner can always get a link that still works.
+        await Assert.That(MaxResetLinkWait).IsLessThan(new PasswordResetTokenProviderOptions().TokenLifespan);
+    }
+
+    [Test]
+    public async Task ForgotPassword_AfterPasswordWasReset_SendsAfterAMinuteAgain()
+    {
+        using HttpClient client = CreateClient();
+        ApplicationUser user = await CreateUserAsync(confirmed: true);
+        // Asking every minute sends links at minutes 0, 1, 3, 7, 15 and 31, after which the wait is half an hour.
+        for (int minute = 0; minute <= 31; minute++)
+        {
+            using (await ForgotAsync(client, Address(user))) { }
+            Time.Advance(TimeSpan.FromMinutes(1));
+        }
+        int sent = _outbox.To(Address(user)).Count;
+        using (await ForgotAsync(client, Address(user))) { }
+        await Assert.That(_outbox.To(Address(user)).Count).IsEqualTo(sent);
+        using (await ResetAsync(client, _outbox.LatestResetLink(Address(user)), OtherPassword)) { }
+
+        Time.Advance(TimeSpan.FromMinutes(1));
+        using (await ForgotAsync(client, Address(user))) { }
+
+        await Assert.That(_outbox.To(Address(user)).Count).IsEqualTo(sent + 1);
+    }
+
+    [Test]
+    public async Task ForgotPassword_ADayAfterTheLastLink_SendsAfterAMinuteAgain()
+    {
+        using HttpClient client = CreateClient();
+        ApplicationUser user = await CreateUserAsync(confirmed: true);
+        await RequestResetLinksAsync(client, user, 5);
+        Time.Advance(TimeSpan.FromDays(1));
+        using (await ForgotAsync(client, Address(user))) { }
+        int before = _outbox.To(Address(user)).Count;
+
+        Time.Advance(TimeSpan.FromMinutes(1));
+        using (await ForgotAsync(client, Address(user))) { }
+
+        await Assert.That(_outbox.To(Address(user)).Count).IsEqualTo(before + 1);
+    }
+
+    [Test]
+    public async Task ForgotPassword_Link_SaysWhenItExpires()
+    {
+        using HttpClient client = CreateClient();
+        ApplicationUser user = await CreateUserAsync(confirmed: true);
+
+        using (await ForgotAsync(client, Address(user))) { }
+
+        await Assert.That(_outbox.Single(Address(user)).Body).Contains("It expires in 1 hour ");
+    }
+
+    [Test]
+    public async Task ResetPassword_EmailedLink_ChangesPasswordVerifiesEmailAndSignsIn()
     {
         using HttpClient client = CreateClient();
         ApplicationUser user = await CreateUserAsync(confirmed: false);
         using (await ForgotAsync(client, Address(user))) { }
 
-        using HttpResponseMessage reset = await ResetAsync(client, Address(user), _outbox.LatestCode(Address(user)), OtherPassword);
+        using HttpResponseMessage reset = await ResetAsync(client, _outbox.LatestResetLink(Address(user)), OtherPassword);
 
-        await Assert.That(reset.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+        await Assert.That(reset.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        UserInfo info = await reset.Content.ReadFromJsonAsync<UserInfo>() ?? throw new InvalidOperationException("No user info.");
+        await Assert.That((info.IsAuthenticated, info.Email)).IsEqualTo((true, Address(user)));
+        await Assert.That(await IsSignedInAsync(client, ReadCookie(reset))).IsTrue();
         await LoginAsync(client, Address(user), OtherPassword);
         using HttpResponseMessage oldPassword = await client.PostAsJsonAsync("/api/auth/login", new LoginRequest(Address(user), Password));
         await Assert.That(oldPassword.StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
     }
 
     [Test]
-    public async Task ResetPassword_LockedOutAccount_LiftsLockout()
+    public async Task ResetPassword_LockedOutAccount_LiftsLockoutAndSignsIn()
     {
         using HttpClient client = CreateClient();
         ApplicationUser user = await CreateUserAsync(confirmed: true);
-        int attempts = Factory.Services.GetRequiredService<IOptions<IdentityOptions>>().Value.Lockout.MaxFailedAccessAttempts;
-        for (int attempt = 0; attempt < attempts; attempt++)
-        {
-            using (await client.PostAsJsonAsync("/api/auth/login", new LoginRequest(Address(user), OtherPassword))) { }
-        }
-        using (HttpResponseMessage locked = await client.PostAsJsonAsync("/api/auth/login", new LoginRequest(Address(user), Password)))
-        {
-            await Assert.That(locked.StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
-        }
+        await LockOutAsync(client, user);
         using (await ForgotAsync(client, Address(user))) { }
 
-        using HttpResponseMessage reset = await ResetAsync(client, Address(user), _outbox.LatestCode(Address(user)), ThirdPassword);
+        using HttpResponseMessage reset = await ResetAsync(client, _outbox.LatestResetLink(Address(user)), ThirdPassword);
 
-        await Assert.That(reset.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+        await Assert.That(reset.StatusCode).IsEqualTo(HttpStatusCode.OK);
         await LoginAsync(client, Address(user), ThirdPassword);
+    }
+
+    [Test]
+    public async Task ResetPassword_StrangerRequestedManyLinksAndGuessedTokens_OwnerStillResetsFromLockout()
+    {
+        // The audit's lockout finding: someone who knows the address locks the account and uses up whatever limits
+        // reset has. Reset is the owner's way out, so nothing a stranger does may stop it working.
+        using HttpClient client = CreateClient();
+        ApplicationUser user = await CreateUserAsync(confirmed: true);
+        await RequestResetLinksAsync(client, user, EmailCodeTokenProvider.MaxIssuedPerDay + 1);
+        for (int guess = 0; guess < EmailCodeTokenProvider.MaxConsecutiveFailures; guess++)
+        {
+            using HttpResponseMessage wrong = await ResetAsync(client, (user.Id, $"wrong-{guess}"), OtherPassword);
+            await Assert.That(wrong.StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
+        }
+        await LockOutAsync(client, user);
+        int sentBefore = _outbox.To(Address(user)).Count;
+
+        using (await ForgotAsync(client, Address(user))) { }
+        using HttpResponseMessage reset = await ResetAsync(client, _outbox.LatestResetLink(Address(user)), ThirdPassword);
+
+        await Assert.That(_outbox.To(Address(user)).Count).IsEqualTo(sentBefore + 1);
+        await Assert.That(reset.StatusCode).IsEqualTo(HttpStatusCode.OK);
+    }
+
+    [Test]
+    public async Task ResetPassword_EarlierLinkAfterNewerOnesWereSent_StillWorks()
+    {
+        // A stranger asking for more links mustn't void the one the owner is about to open.
+        using HttpClient client = CreateClient();
+        ApplicationUser user = await CreateUserAsync(confirmed: true);
+        using (await ForgotAsync(client, Address(user))) { }
+        (string UserId, string Token) earlier = _outbox.LatestResetLink(Address(user));
+        await RequestResetLinksAsync(client, user, 3);
+
+        using HttpResponseMessage reset = await ResetAsync(client, earlier, OtherPassword);
+
+        await Assert.That(reset.StatusCode).IsEqualTo(HttpStatusCode.OK);
     }
 
     [Test]
@@ -573,7 +712,7 @@ public class AccountEmailTests : InMemoryApiTest
         string otherSession = await LoginAsync(client, Address(user), Password);
         await Assert.That(await IsSignedInAsync(client, otherSession)).IsTrue();
         using (await ForgotAsync(client, Address(user))) { }
-        using (await ResetAsync(client, Address(user), _outbox.LatestCode(Address(user)), OtherPassword)) { }
+        using (await ResetAsync(client, _outbox.LatestResetLink(Address(user)), OtherPassword)) { }
         Time.Advance(TimeSpan.FromMinutes(5) + TimeSpan.FromSeconds(1));
 
         bool signedIn = await IsSignedInAsync(client, otherSession);
@@ -582,51 +721,50 @@ public class AccountEmailTests : InMemoryApiTest
     }
 
     [Test]
-    public async Task ResetPassword_CodeUsedOnce_RejectedSecondTime()
+    public async Task ResetPassword_LinkUsedOnce_RejectedSecondTime()
     {
         using HttpClient client = CreateClient();
         ApplicationUser user = await CreateUserAsync(confirmed: true);
         using (await ForgotAsync(client, Address(user))) { }
-        string code = _outbox.LatestCode(Address(user));
-        using (HttpResponseMessage first = await ResetAsync(client, Address(user), code, OtherPassword))
+        (string UserId, string Token) link = _outbox.LatestResetLink(Address(user));
+        using (HttpResponseMessage first = await ResetAsync(client, link, OtherPassword))
         {
-            await Assert.That(first.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+            await Assert.That(first.StatusCode).IsEqualTo(HttpStatusCode.OK);
         }
 
-        using HttpResponseMessage replay = await ResetAsync(client, Address(user), code, ThirdPassword);
+        using HttpResponseMessage replay = await ResetAsync(client, link, ThirdPassword);
 
         await Assert.That(replay.StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
+        await Assert.That((await ErrorsAsync(replay)).TryGetProperty(nameof(ResetPasswordRequest.Token), out _)).IsTrue();
         await LoginAsync(client, Address(user), OtherPassword);
     }
 
     [Test]
-    public async Task ResetPassword_FiveWrongCodes_DiscardsCodeWithoutLockingSignIn()
+    public async Task ResetPassword_TokenForAnotherAccount_Returns400()
     {
         using HttpClient client = CreateClient();
         ApplicationUser user = await CreateUserAsync(confirmed: true);
-        using (await ForgotAsync(client, Address(user))) { }
-        string code = _outbox.LatestCode(Address(user));
-        for (int attempt = 0; attempt < 5; attempt++)
-        {
-            using HttpResponseMessage failed = await ResetAsync(client, Address(user), WrongCode(code), OtherPassword);
-            await Assert.That(failed.StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
-        }
+        ApplicationUser other = await CreateUserAsync(confirmed: true);
+        using (await ForgotAsync(client, Address(other))) { }
 
-        using HttpResponseMessage discarded = await ResetAsync(client, Address(user), code, OtherPassword);
+        using HttpResponseMessage response = await ResetAsync(client, (user.Id, _outbox.LatestResetLink(Address(other)).Token), OtherPassword);
 
-        await Assert.That(discarded.StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
+        await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
         await LoginAsync(client, Address(user), Password);
+        await LoginAsync(client, Address(other), Password);
     }
 
     [Test]
-    public async Task ResetPassword_CodeNeverSent_Returns400()
+    public async Task ResetPassword_UnknownAccount_AnswersLikeWrongToken()
     {
         using HttpClient client = CreateClient();
         ApplicationUser user = await CreateUserAsync(confirmed: true);
 
-        using HttpResponseMessage response = await ResetAsync(client, Address(user), "123456", OtherPassword);
+        using HttpResponseMessage unknown = await ResetAsync(client, (Guid.NewGuid().ToString(), "not-a-token"), OtherPassword);
+        using HttpResponseMessage wrong = await ResetAsync(client, (user.Id, "not-a-token"), OtherPassword);
 
-        await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
+        await Assert.That(unknown.StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
+        await Assert.That((await ErrorsAsync(unknown)).GetRawText()).IsEqualTo((await ErrorsAsync(wrong)).GetRawText());
         await LoginAsync(client, Address(user), Password);
     }
 
@@ -684,6 +822,57 @@ public class AccountEmailTests : InMemoryApiTest
     }
 
     [Test]
+    public async Task ChangeEmail_DisplayNameFormOfAnAddress_Returns400AndSendsNothing()
+    {
+        using HttpClient client = CreateClient();
+        ApplicationUser user = await CreateUserAsync(confirmed: true);
+        string cookie = await LoginAsync(client, Address(user), Password);
+
+        using HttpResponseMessage response = await PostAsync(client, cookie, "/api/auth/email",
+            new ChangeEmailRequest($"Sheaf Support <{NewEmail()}>", Password));
+
+        await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
+        await Assert.That((await ErrorsAsync(response)).TryGetProperty(nameof(ChangeEmailRequest.NewEmail), out _)).IsTrue();
+        await Assert.That(_outbox.Messages).IsEmpty();
+    }
+
+    [Test]
+    public async Task ChangeEmail_TakenAddressAfterCodeToOwnMailbox_VoidsThatCodeLikeAFreeAddress()
+    {
+        // The audit's email-change finding: whether the caller's earlier code still works must not show whether the
+        // address they tried next has an account.
+        using HttpClient client = CreateClient();
+        ApplicationUser taken = await CreateUserAsync(confirmed: true);
+
+        HttpStatusCode afterTaken = await CanaryConfirmAfterProbingAsync(client, Address(taken));
+        HttpStatusCode afterFree = await CanaryConfirmAfterProbingAsync(client, NewEmail());
+
+        await Assert.That(afterTaken).IsEqualTo(afterFree);
+        await Assert.That(CapturingOutbox.CodeIn(_outbox.Single(Address(taken)))).IsNull();
+    }
+
+    /// <summary>
+    /// As a fresh account: starts a change to a mailbox it owns, then to <paramref name="probed"/>, then confirms the
+    /// first change with its code. Returns that confirmation's status.
+    /// </summary>
+    private async Task<HttpStatusCode> CanaryConfirmAfterProbingAsync(HttpClient client, string probed)
+    {
+        ApplicationUser prober = await CreateUserAsync(confirmed: true);
+        string cookie = await LoginAsync(client, Address(prober), Password);
+        string canary = NewEmail();
+        using (await PostAsync(client, cookie, "/api/auth/email", new ChangeEmailRequest(canary, Password))) { }
+        string canaryCode = _outbox.LatestCode(canary);
+        using (HttpResponseMessage probe = await PostAsync(client, cookie, "/api/auth/email", new ChangeEmailRequest(probed, Password)))
+        {
+            await Assert.That(probe.StatusCode).IsEqualTo(HttpStatusCode.Accepted);
+        }
+
+        using HttpResponseMessage confirmed = await PostAsync(client, cookie, "/api/auth/email/confirm",
+            new ConfirmEmailChangeRequest(canary, canaryCode));
+        return confirmed.StatusCode;
+    }
+
+    [Test]
     public async Task ConfirmEmailChange_AddressTakenAfterCodeSent_Returns400AndKeepsOldEmail()
     {
         using HttpClient client = CreateClient();
@@ -708,11 +897,11 @@ public class AccountEmailTests : InMemoryApiTest
         ApplicationUser user = await CreateUserAsync(confirmed: true);
         string newEmail = NewEmail();
         using (await ForgotAsync(client, Address(user))) { }
-        string resetCode = _outbox.LatestCode(Address(user));
+        (string UserId, string Token) resetLink = _outbox.LatestResetLink(Address(user));
         string cookie = await LoginAsync(client, Address(user), Password);
         using (await PostAsync(client, cookie, "/api/auth/email", new ChangeEmailRequest(newEmail, Password))) { }
         string changeCode = _outbox.LatestCode(newEmail);
-        using (await ResetAsync(client, Address(user), resetCode, OtherPassword)) { }
+        using (await ResetAsync(client, resetLink, OtherPassword)) { }
         cookie = await LoginAsync(client, Address(user), OtherPassword);
 
         using HttpResponseMessage confirmed = await PostAsync(client, cookie, "/api/auth/email/confirm", new ConfirmEmailChangeRequest(newEmail, changeCode));
@@ -793,8 +982,37 @@ public class AccountEmailTests : InMemoryApiTest
     private static Task<HttpResponseMessage> ForgotAsync(HttpClient client, string email) =>
         client.PostAsJsonAsync("/api/auth/forgot-password", new EmailRequest(email));
 
-    private static Task<HttpResponseMessage> ResetAsync(HttpClient client, string email, string code, string newPassword) =>
-        client.PostAsJsonAsync("/api/auth/reset-password", new ResetPasswordRequest(email, code, newPassword));
+    private static Task<HttpResponseMessage> ResetAsync(HttpClient client, (string UserId, string Token) link, string newPassword) =>
+        client.PostAsJsonAsync("/api/auth/reset-password", new ResetPasswordRequest(link.UserId, link.Token, newPassword));
+
+    /// <summary>Locks the account the way a stranger can: wrong passwords until sign-in refuses even the right one.</summary>
+    private async Task LockOutAsync(HttpClient client, ApplicationUser user)
+    {
+        int attempts = Factory.Services.GetRequiredService<IOptions<IdentityOptions>>().Value.Lockout.MaxFailedAccessAttempts;
+        for (int attempt = 0; attempt < attempts; attempt++)
+        {
+            using (await client.PostAsJsonAsync("/api/auth/login", new LoginRequest(Address(user), OtherPassword))) { }
+        }
+        using HttpResponseMessage locked = await client.PostAsJsonAsync("/api/auth/login", new LoginRequest(Address(user), Password));
+        await Assert.That(locked.StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
+    }
+
+    /// <summary>
+    /// Asks for <paramref name="count"/> reset links through forgot-password, waiting out the longest wait between links
+    /// before each and after the last, so every request sends one.
+    /// </summary>
+    private async Task RequestResetLinksAsync(HttpClient client, ApplicationUser user, int count)
+    {
+        int before = _outbox.To(Address(user)).Count;
+        for (int sent = 0; sent < count; sent++)
+        {
+            Time.Advance(MaxResetLinkWait);
+            using HttpResponseMessage response = await ForgotAsync(client, Address(user));
+            await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.Accepted);
+        }
+        Time.Advance(MaxResetLinkWait);
+        await Assert.That(_outbox.To(Address(user)).Count).IsEqualTo(before + count);
+    }
 
     private static Task<HttpResponseMessage> PostAsync(HttpClient client, string cookie, string path, object body) =>
         SendAsync(client, cookie, HttpMethod.Post, path, body);

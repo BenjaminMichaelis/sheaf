@@ -50,4 +50,59 @@ internal sealed class EmailCooldown(TimeProvider time)
             }
         }
     }
+
+    /// <summary>
+    /// Like <see cref="TryStart"/>, but each send doubles the wait before the next one, from a minute up to
+    /// <paramref name="ceiling"/>. A day without a send, or <see cref="Forget"/>, starts it at a minute again. For mail
+    /// with no other daily limit: someone requesting it over and over gets the owner a few dozen emails a day, not
+    /// one a minute.
+    /// </summary>
+    public bool TryStartEscalating(string key, TimeSpan ceiling)
+    {
+        DateTimeOffset now = time.GetUtcNow();
+        if (_escalating.Count > PruneThreshold)
+        {
+            foreach (KeyValuePair<string, Escalation> entry in _escalating)
+            {
+                if (now - entry.Value.Last >= QuietPeriod)
+                {
+                    _escalating.TryRemove(entry);
+                }
+            }
+        }
+
+        while (true)
+        {
+            if (_escalating.TryGetValue(key, out Escalation previous))
+            {
+                TimeSpan sinceLast = now - previous.Last;
+                if (sinceLast < previous.Wait)
+                {
+                    return false;
+                }
+                TimeSpan wait = sinceLast >= QuietPeriod ? Interval : Min(previous.Wait * 2, ceiling);
+                if (_escalating.TryUpdate(key, new Escalation(now, wait), previous))
+                {
+                    return true;
+                }
+            }
+            else if (_escalating.TryAdd(key, new Escalation(now, Interval)))
+            {
+                return true;
+            }
+        }
+    }
+
+    /// <summary>Starts <paramref name="key"/>'s escalating wait over, once whatever it limited is no longer needed.</summary>
+    public void Forget(string key) => _escalating.TryRemove(key, out _);
+
+    /// <summary>How long without a send before an escalating wait starts at a minute again.</summary>
+    internal static readonly TimeSpan QuietPeriod = TimeSpan.FromDays(1);
+
+    private readonly ConcurrentDictionary<string, Escalation> _escalating = new(StringComparer.Ordinal);
+
+    private static TimeSpan Min(TimeSpan a, TimeSpan b) => a < b ? a : b;
+
+    /// <summary>When <see cref="TryStartEscalating"/> last let a send through, and how long until the next may go.</summary>
+    private readonly record struct Escalation(DateTimeOffset Last, TimeSpan Wait);
 }

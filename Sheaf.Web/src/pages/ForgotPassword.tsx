@@ -1,5 +1,4 @@
 import { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
 import Box from '@mui/material/Box'
 import TextField from '@mui/material/TextField'
 import Button from '@mui/material/Button'
@@ -7,19 +6,13 @@ import Typography from '@mui/material/Typography'
 import Link from '@mui/material/Link'
 import FormCard from '@/components/FormCard'
 import { useSnackbar } from 'notistack'
-import { apiClient } from '@/services/apiClient'
-import { passwordMismatch } from '@/services/passwords'
-import { CodeField, NewPasswordFields } from '@/components/AccountFields'
+import { apiClient, errorText } from '@/services/apiClient'
 
-/** Asks for a reset code, then sets a new password with it. Resetting also verifies the email address. */
+/** Asks for a password reset link. The link opens the page that sets the new password (ResetPassword). */
 export default function ForgotPassword() {
   const [email, setEmail] = useState('')
-  const [codeSent, setCodeSent] = useState(false)
-  const [code, setCode] = useState('')
-  const [newPassword, setNewPassword] = useState('')
-  const [confirmPassword, setConfirmPassword] = useState('')
+  const [linkSent, setLinkSent] = useState(false)
   const [loading, setLoading] = useState(false)
-  const navigate = useNavigate()
   const { enqueueSnackbar } = useSnackbar()
 
   const handleRequest = async (e: React.FormEvent) => {
@@ -28,33 +21,9 @@ export default function ForgotPassword() {
 
     try {
       await apiClient.POST('/api/auth/forgot-password', { body: { email } })
-      setCodeSent(true)
+      setLinkSent(true)
     } catch (error) {
-      enqueueSnackbar(error instanceof Error ? error.message : 'Could not send a code', { variant: 'error' })
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  const handleReset = async (e: React.FormEvent) => {
-    e.preventDefault()
-
-    const mismatch = passwordMismatch(newPassword, confirmPassword)
-
-    if (mismatch) {
-      enqueueSnackbar(mismatch, { variant: 'error' })
-
-      return
-    }
-
-    setLoading(true)
-
-    try {
-      await apiClient.POST('/api/auth/reset-password', { body: { email, code, newPassword } })
-      enqueueSnackbar('Password changed. Log in with your new password.', { variant: 'success' })
-      navigate('/login')
-    } catch (error) {
-      enqueueSnackbar(error instanceof Error ? error.message : 'Could not reset the password', { variant: 'error' })
+      enqueueSnackbar(error instanceof Error ? errorText(error) : 'Could not send a link', { variant: 'error' })
     } finally {
       setLoading(false)
     }
@@ -65,39 +34,12 @@ export default function ForgotPassword() {
       <Typography variant="h4" component="h1" gutterBottom>
         Reset password
       </Typography>
-      {codeSent ? (
-        <Box component="form" onSubmit={handleReset} sx={{ mt: 2 }}>
-          <Typography variant="body2" color="text.secondary">
-            If {email} has an account, we sent it a six-digit code. It expires in about 10 minutes.
+      {linkSent ? (
+        <Box sx={{ mt: 2 }}>
+          <Typography variant="body2" color="text.secondary" data-testid="link-sent">
+            If {email} has an account, we emailed it a link to choose a new password. The email says how long the link works.
           </Typography>
-          <CodeField value={code} onChange={setCode} autoFocus />
-          <NewPasswordFields
-            password={newPassword}
-            confirmPassword={confirmPassword}
-            onPasswordChange={setNewPassword}
-            onConfirmPasswordChange={setConfirmPassword}
-          />
-          <Button
-            type="submit"
-            variant="contained"
-            fullWidth
-            size="large"
-            sx={{ mt: 3 }}
-            loading={loading}
-            data-testid="reset-button"
-          >
-            Set new password
-          </Button>
-          <Button
-            fullWidth
-            sx={{ mt: 1 }}
-            onClick={() => {
-              setCode('')
-              setNewPassword('')
-              setConfirmPassword('')
-              setCodeSent(false)
-            }}
-          >
+          <Button fullWidth sx={{ mt: 2 }} onClick={() => setLinkSent(false)}>
             Use a different email
           </Button>
         </Box>
@@ -122,9 +64,9 @@ export default function ForgotPassword() {
             size="large"
             sx={{ mt: 3 }}
             loading={loading}
-            data-testid="send-code-button"
+            data-testid="send-link-button"
           >
-            Send code
+            Send link
           </Button>
         </Box>
       )}

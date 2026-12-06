@@ -70,29 +70,53 @@ address first is locked out once the owner confirms. A correct password on an un
 account makes login return 403 with type `tag:sheaf,2026:problems/email-not-confirmed`
 and email a new code; a wrong one returns the usual 401.
 
-`resend-confirmation` and `forgot-password` always return 202 and send at most one email
-per address per minute. `reset-password` takes the emailed code, sets the new password,
-verifies the email, lifts any lockout, and signs out other sessions at their next cookie
-check (within five minutes). A signed-in account changes its sign-in email with
-`POST /api/auth/email` (current password; a code goes to the new address, or a notice if
-another account uses it) and `POST /api/auth/email/confirm`; the old address is told about
-the change. The sign-in email is separate from `Person.Email`, which staff and leaders can
-edit. `PUT /api/auth/profile` changes the account's first and last name.
+`resend-confirmation` and `forgot-password` always return 202. `resend-confirmation` sends
+at most one email per address per minute; `forgot-password`'s limit is described below.
+`forgot-password` emails a link to the web app's
+`/reset-password` page with the account id and a token in the fragment.
+`reset-password` takes those and the new password, sets it, verifies the email, lifts any
+lockout, signs in, and signs out other sessions at their next cookie check (within five
+minutes). A signed-in account changes its sign-in email with `POST /api/auth/email`
+(current password; a code goes to the new address, or a notice if another account uses
+it) and `POST /api/auth/email/confirm`; the old address is told about the change. The
+sign-in email is separate from `Person.Email`, which staff and leaders can edit.
+`PUT /api/auth/profile` changes the account's first and last name. Account and invitation
+addresses must be bare (`ada@example.org`, not `Ada <ada@example.org>`), so the
+display-name, comment and route forms of one address can't become separate accounts.
+Provider aliases (`ada+1@example.org`, Gmail's dots) still can, and each such account has
+its own email limits; the per-IP rate limit is what bounds those.
 
-Codes exist only once emailed (`EmailCodeTokenProvider`, stored in `AspNetUserTokens`).
-Each works once, expires after 10 minutes, is discarded after 5 wrong guesses, and becomes
-invalid if the account's email or security stamp changes. Each guess is recorded before it
-is compared, so parallel guesses can't exceed the limit. Anonymous requests (register,
-resend, forgot password) send at most 10 codes per account and purpose per day. Signing in
-with the correct password can send codes up to 20 a day in all, so using up the anonymous
-allowance can't stop the owner from verifying, and knowing the password still doesn't give
-unlimited guesses. A stranger can still use up the cap to block forgot-password for a day.
-Wrong codes don't count toward sign-in lockout, so guessing can't lock someone out. Stored
-codes are protected with Data Protection, so reading the database isn't enough to test
-guesses offline. Emails are unique (`EmailIndex` is a unique index).
+Verification and email-change codes exist only once emailed (`EmailCodeTokenProvider`,
+stored in `AspNetUserTokens`). Each works once, expires after 10 minutes, is discarded
+after 5 wrong guesses, and becomes invalid if the account's email or security stamp
+changes. Each guess is recorded before it is compared, so parallel guesses can't exceed the
+limit, and after 20 wrong codes in a row the account gets and accepts no anonymous codes
+for a day. Anonymous requests (register, resend) send at most 10 codes per account and
+purpose per day. Signing in with the correct password can send codes up to 20 a day in
+all and isn't stopped by the 20-wrong-codes cool-off, so using up the anonymous allowance
+can't stop the owner from verifying, and knowing the password still doesn't give unlimited
+guesses. Starting an email change issues a code whether or not the new address is taken,
+so the caller's own code state doesn't reveal which addresses have accounts. Wrong codes
+don't count toward sign-in lockout, so guessing can't lock someone out. Stored codes are
+protected with Data Protection, so reading the database isn't enough to test guesses
+offline. Emails are unique (`EmailIndex` is a unique index).
+
+Reset links (`PasswordResetTokenProvider`, Identity's Data Protection token) expire after
+an hour and stop working once the password, email or security stamp changes. They can't be guessed, so reset has
+no daily cap or wrong-guess limit for a stranger to use up: since a reset also lifts a
+lockout, someone who knows an address can't keep its owner both locked out and unable to
+reset. Instead, the wait between links to one account doubles with each link, from a
+minute up to half an hour, which is less than a link's lifetime, so the owner can always
+get a working link. A reset, or a day with no link sent, starts the wait at a minute again.
+The wait is kept in memory, like the other email cooldowns: the API runs as one replica,
+and a restart starts every wait at a minute again.
+Login answers an unknown address and a locked-out account after the same password
+hashing as a wrong password, so the work that dominates response time doesn't show which
+addresses have accounts. (A wrong password on a real account also saves its failed-attempt
+count, a far smaller cost.)
 
 Email is queued and sent after the response. Locally the AppHost runs Mailpit; open its
-web UI from the dashboard to read codes. Without the AppHost, Development logs each
+web UI from the dashboard to read codes and links. Without the AppHost, Development logs each
 message instead. Outside Development and Testing, startup requires:
 
 | Configuration key | Notes |

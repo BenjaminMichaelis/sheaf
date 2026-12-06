@@ -6,6 +6,7 @@ import {
   RegisterRequest,
   ConfirmEmailRequest,
   ConfirmEmailChangeRequest,
+  ResetPasswordRequest,
   PendingVerification,
   UpdateProfileRequest,
 } from '@/types'
@@ -23,6 +24,8 @@ interface AuthContextType {
   /** Creates the account and emails a code. Nobody is signed in until the code is confirmed. */
   register: (data: RegisterRequest) => Promise<void>
   confirmEmail: (request: ConfirmEmailRequest) => Promise<void>
+  /** Sets a new password from a reset link's account and token, then signs in as that account and returns it. */
+  resetPassword: (request: ResetPasswordRequest) => Promise<UserInfo>
   /** Forgets the held address and password, e.g. to verify a different account. */
   clearPendingVerification: () => void
   /** Restarts the hold on the address and password, after a new code (with a new 10 minutes) was requested. */
@@ -133,6 +136,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(data)
   }, [queryClient])
 
+  const resetPassword = useCallback(async (request: ResetPasswordRequest) => {
+    const data = requireData(await apiClient.POST('/api/auth/reset-password', { body: request }), 'Password reset')
+
+    // The link may be for a different account than the one this tab last showed, so nothing cached may be shown.
+    setPendingVerification(null)
+    queryClient.clear()
+    setUser(data)
+
+    return data
+  }, [queryClient])
+
   const confirmEmailChange = useCallback(async (request: ConfirmEmailChangeRequest) => {
     const data = requireData(await apiClient.POST('/api/auth/email/confirm', { body: request }), 'Email change')
 
@@ -186,6 +200,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       login,
       register,
       confirmEmail,
+      resetPassword,
       clearPendingVerification,
       renewPendingVerification,
       confirmEmailChange,
@@ -202,6 +217,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       login,
       register,
       confirmEmail,
+      resetPassword,
       clearPendingVerification,
       renewPendingVerification,
       confirmEmailChange,
