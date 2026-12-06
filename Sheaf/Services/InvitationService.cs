@@ -15,6 +15,7 @@ namespace Sheaf.Services;
 public sealed record InvitationRequest(
     [Required(ErrorMessage = "Enter an email address."),
      EmailAddress(ErrorMessage = "Enter a valid email address."),
+     BareEmailAddress(ErrorMessage = "Enter a valid email address."),
      StringLength(ApplicationUser.EmailMaxLength)] string Email,
     [EnumDataType(typeof(ChurchMembershipRole), ErrorMessage = "Choose a role.")] ChurchMembershipRole Role);
 

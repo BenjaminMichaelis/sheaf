@@ -24,6 +24,9 @@ internal static class AuthEndpoints
             var user = await userManager.FindByEmailAsync(request.Email);
             if (user is null)
             {
+                // A wrong password for an existing account costs a password hash, so spend the same here: otherwise
+                // response time tells anyone which addresses have accounts.
+                AccountEndpoints.HashLikeAPasswordCheck(userManager, request.Email, request.Password);
                 return TypedResults.Unauthorized();
             }
 
@@ -41,6 +44,15 @@ internal static class AuthEndpoints
                     type: AccountEndpoints.EmailNotConfirmedProblem,
                     title: "Verify your email address.",
                     detail: "Enter the code we emailed you to finish signing in.");
+            }
+
+            if (await userManager.IsLockedOutAsync(user))
+            {
+                // SignInManager answers an account that is already locked out before checking the password. Without the
+                // same hash an unknown address gets, an account locked on purpose would answer faster and show that it
+                // exists. Checked before signing in, because the attempt that causes the lockout does check the password.
+                AccountEndpoints.HashLikeAPasswordCheck(userManager, request.Email, request.Password);
+                return TypedResults.Unauthorized();
             }
 
             var result = await signInManager.PasswordSignInAsync(

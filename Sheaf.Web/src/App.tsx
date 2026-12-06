@@ -6,6 +6,7 @@ import AppThemeProvider from './components/AppThemeProvider'
 import Layout from './components/Layout'
 import ProtectedRoute from './components/ProtectedRoute'
 import { ACCEPT_INVITATION_PATH } from './utils/invitationLink'
+import { RESET_PASSWORD_PATH } from './utils/resetLink'
 
 // Pages
 import Groups from './pages/Groups'
@@ -14,6 +15,7 @@ import Login from './pages/Login'
 import Register from './pages/Register'
 import VerifyEmail from './pages/VerifyEmail'
 import ForgotPassword from './pages/ForgotPassword'
+import ResetPassword from './pages/ResetPassword'
 import Account from './pages/Account'
 import AcceptInvitation from './pages/AcceptInvitation'
 import Invitations from './pages/Invitations'
@@ -36,6 +38,7 @@ function App() {
                 <Route path="register" element={<Register />} />
                 <Route path="verify-email" element={<VerifyEmail />} />
                 <Route path="forgot-password" element={<ForgotPassword />} />
+                <Route path={RESET_PASSWORD_PATH} element={<ResetPassword />} />
                 <Route path={ACCEPT_INVITATION_PATH} element={<AcceptInvitation />} />
                 <Route
                   path="account"
