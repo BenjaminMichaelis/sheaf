@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useSnackbar } from 'notistack'
@@ -81,6 +81,7 @@ function MeetingForm({ churchId, group, timeZoneId }: { churchId: string; group:
 
   const [occurredOn, setOccurredOn] = useState(lastDay)
   const [description, setDescription] = useState('')
+  const saveButton = useRef<HTMLButtonElement>(null)
 
   const dateIsValid = occurredOn >= firstDay && occurredOn <= lastDay
   const roster = useQuery({ ...rosterQuery(churchId, group.id, occurredOn), enabled: dateIsValid })
@@ -159,6 +160,7 @@ function MeetingForm({ churchId, group, timeZoneId }: { churchId: string; group:
         {saveError && <Alert severity="error">{saveError}</Alert>}
 
         <SaveBar
+          ref={saveButton}
           label="Save attendance"
           count={attendees.count}
           saving={save.isPending}
@@ -170,6 +172,7 @@ function MeetingForm({ churchId, group, timeZoneId }: { churchId: string; group:
       <AttendeesConfirmDialog
         attendees={attendees}
         saving={save.isPending}
+        onClosed={() => saveButton.current?.focus()}
         onSaveAnyway={() => send({ confirm: true, people: attendees.newPeople })}
       />
     </Container>

@@ -315,7 +315,7 @@ describe('TakeAttendance', () => {
     expect(saved.map(request => request.confirm)).toEqual([false, true])
   })
 
-  it('TakeAttendance_SaveAnywayFails_ClosesTheCheckAndShowsTheServerMessage', async () => {
+  it('TakeAttendance_SaveAnywayFails_ClosesTheCheckShowsTheServerMessageAndFocusesSave', async () => {
     const { saved } = mockAttendanceApi({
       save: (_, attempt) =>
         attempt === 1 ? confirmation({ existingSessionIds: ['s0'] }) : problem(400, { title: 'Invalid tracker input.' }),
@@ -332,6 +332,31 @@ describe('TakeAttendance', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('Invalid tracker input.')
     expect(saved.map(request => request.confirm)).toEqual([false, true])
     expect(screen.getByRole('checkbox', { name: 'Max Member' })).toBeChecked()
+    // In a browser Save is still disabled as the dialog starts closing, so focus is moved once it has closed. jsdom has
+    // already enabled Save by then, so this checks where focus ends up, not that timing.
+    expect(await saveButton()).toHaveFocus()
+  })
+
+  it('TakeAttendance_GoBackFromTheCheck_KeepsTheWarningsWhileClosingThenFocusesSave', async () => {
+    const { saved } = mockAttendanceApi({
+      save: () => confirmation({ existingSessionIds: ['s0'], similarPeople: [{ index: 0, matches: [zoe] }] }),
+    })
+
+    const { user } = renderAttendance()
+
+    await user.type(await nameBox(), 'Zoe Visiter')
+    await user.click(await createOption())
+    await user.click(screen.getByRole('button', { name: 'Add' }))
+    await user.click(await saveButton())
+    const dialog = await screen.findByRole('dialog', { name: 'Check before saving' })
+    await user.click(within(dialog).getByRole('button', { name: 'Go back' }))
+
+    // A closing dialog stays in the page, fading out, until its exit transition ends; it keeps its text meanwhile.
+    expect(within(dialog).getByText(/only if the village met twice/)).toBeInTheDocument()
+    expect(within(dialog).getByText('“Zoe Visiter” may already be here')).toBeInTheDocument()
+    await waitFor(() => expect(dialog).not.toBeInTheDocument())
+    expect(await saveButton()).toHaveFocus()
+    expect(saved.map(request => request.confirm)).toEqual([false])
   })
 
   it('TakeAttendance_SaveAnywayInFlightWithPossibleDuplicate_CannotUseTheMatchMeanwhile', async () => {

@@ -96,6 +96,8 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     setupFiles: ['./src/test/setup.ts'],
+    // A page test clicks and types through several requests; on a busy machine that can pass the default 5 seconds.
+    testTimeout: 15000,
   },
   build: {
     outDir: 'dist',

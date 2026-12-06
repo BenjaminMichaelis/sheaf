@@ -1,3 +1,4 @@
+import type { Ref } from 'react'
 import Box from '@mui/material/Box'
 import Button from '@mui/material/Button'
 import TextField from '@mui/material/TextField'
@@ -20,6 +21,8 @@ export function DescriptionField({ value, onChange }: { value: string; onChange:
 }
 
 interface SaveBarProps {
+  /** The save button, so the page can move focus back to it. */
+  ref?: Ref<HTMLButtonElement>
   label: string
   /** How many are marked present, announced as it changes. */
   count: number
@@ -34,10 +37,10 @@ interface SaveBarProps {
  * The meeting's save button and present count. A button, not a form submit: Enter in the name search must choose a
  * person, never save the meeting.
  */
-export function SaveBar({ label, count, saving, disabled, onSave, children }: SaveBarProps) {
+export function SaveBar({ ref, label, count, saving, disabled, onSave, children }: SaveBarProps) {
   return (
     <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, flexWrap: 'wrap' }}>
-      <Button variant="contained" onClick={onSave} loading={saving} disabled={disabled}>
+      <Button ref={ref} variant="contained" onClick={onSave} loading={saving} disabled={disabled}>
         {label}
       </Button>
       {children}

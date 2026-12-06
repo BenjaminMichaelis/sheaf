@@ -170,6 +170,8 @@ function CorrectMeeting({ churchId, groupId, meeting, onReloaded, onDone }: Corr
   const queryClient = useQueryClient()
   const { enqueueSnackbar } = useSnackbar()
   const heading = useRef<HTMLHeadingElement>(null)
+  const saveButton = useRef<HTMLButtonElement>(null)
+  const reloadButton = useRef<HTMLButtonElement>(null)
   // Everyone already on the meeting, ticked if they came, so a correction can add or take anyone off.
   const listed = [...meeting.attendees, ...meeting.absent].sort((a, b) => a.name.localeCompare(b.name))
   const attendees = useAttendees(listed, meeting.attendees.map(person => person.id))
@@ -245,7 +247,7 @@ function CorrectMeeting({ churchId, groupId, meeting, onReloaded, onDone }: Corr
         <Alert
           severity="warning"
           action={
-            <Button color="inherit" size="small" onClick={() => reload.mutate()} loading={reload.isPending}>
+            <Button ref={reloadButton} color="inherit" size="small" onClick={() => reload.mutate()} loading={reload.isPending}>
               Reload
             </Button>
           }
@@ -257,6 +259,7 @@ function CorrectMeeting({ churchId, groupId, meeting, onReloaded, onDone }: Corr
       {saveError && <Alert severity="error">{saveError}</Alert>}
 
       <SaveBar
+        ref={saveButton}
         label="Save correction"
         count={attendees.count}
         saving={save.isPending}
@@ -272,6 +275,8 @@ function CorrectMeeting({ churchId, groupId, meeting, onReloaded, onDone }: Corr
       <AttendeesConfirmDialog
         attendees={attendees}
         saving={save.isPending}
+        // Save is disabled once someone else has changed the meeting, so focus goes to Reload instead.
+        onClosed={() => (changedElsewhere ? reloadButton : saveButton).current?.focus()}
         onSaveAnyway={() => send({ confirm: true, people: attendees.newPeople })}
       />
     </Stack>
