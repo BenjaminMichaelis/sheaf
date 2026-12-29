@@ -96,8 +96,9 @@ display-name, comment and route forms of one address can't become separate accou
 Provider aliases (`ada+1@example.org`, Gmail's dots) still can, and each such account has
 its own email limits; the per-IP rate limit is what bounds those. Accounts made in those forms
 before they were refused share a one-minute wait between emails of a kind per mailbox, separate
-from the bare address's own, so they can't hold up its owner. Reset links also keep each
-account's own doubling wait, so asking for one account's links can't stop another's.
+from the bare address's own, so they can't hold up its owner. For reset links, only unverified
+ones share it, and each account keeps its own doubling wait, so a stranger's accounts can't hold
+up one the mailbox's owner has verified.
 
 Verification and email-change codes exist only once emailed (`EmailCodeTokenProvider`,
 stored in `AspNetUserTokens`). Each works once, expires after 10 minutes, is discarded
@@ -120,7 +121,8 @@ no daily cap or wrong-guess limit for a stranger to use up: since a reset also l
 lockout, someone who knows an address can't keep its owner both locked out and unable to
 reset. Instead, the wait between links to one account doubles with each link, from a
 minute up to half an hour, which is less than a link's lifetime, so the owner can always
-get a working link. A reset, or a day with no link sent, starts the wait at a minute again.
+get a working link (older unverified accounts sharing a mailbox may also wait for each
+other, as above). A reset, or a day with no link sent, starts the wait at a minute again.
 The wait is kept in memory, like the other email cooldowns: the API runs as one replica,
 and a restart starts every wait at a minute again.
 Login answers an unknown address and a locked-out account after the same password

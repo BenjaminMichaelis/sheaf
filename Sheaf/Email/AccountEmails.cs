@@ -55,16 +55,17 @@ internal sealed class AccountEmails(
     /// <see cref="MaxResetLinkWait"/>. The link can't be guessed, so there are no guesses to count, and there is no daily
     /// cap for a stranger to use up, so asking for links can't lock the owner out (see
     /// <see cref="PasswordResetTokenProvider"/>). The wait stays under a link's lifetime, so the owner can always get a
-    /// working one. The token is in the fragment, which browsers never send to a server, so it stays out of request
-    /// logs and Referer headers.
+    /// working one (older unverified accounts for one mailbox also wait for each other; see below). The token is in the
+    /// fragment, which browsers never send to a server, so it stays out of request logs and Referer headers.
     /// </summary>
     public async Task SendPasswordResetLinkAsync(ApplicationUser user)
     {
         // A link only resets its own account, so the escalating wait is always the account's own; sharing it would let
-        // someone who keeps asking for one account's links stop another's. Older accounts for one mailbox also share a
-        // plain minute between links, which only a link that is sent uses up.
+        // someone who keeps asking for one account's links stop another's. Older unverified accounts for one mailbox also
+        // share a plain minute between links. Verified ones don't: a stranger could have made any number of the others
+        // and taken every minute, but only the mailbox's owner can verify one.
         string owner = CooldownOwner(user);
-        string? mailboxKey = owner == user.Id ? null : $"reset:{owner}";
+        string? mailboxKey = owner == user.Id || user.EmailConfirmed ? null : $"reset:{owner}";
         if (!cooldown.TryStartEscalating(ResetCooldownKey(user), MaxResetLinkWait, mailboxKey))
         {
             return;

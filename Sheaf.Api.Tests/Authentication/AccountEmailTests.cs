@@ -613,13 +613,13 @@ public class AccountEmailTests : InMemoryApiTest
     }
 
     [Test]
-    public async Task ForgotPassword_OlderAccountsForOneMailbox_GetAtMostOneLinkAMinuteBetweenThem()
+    public async Task ForgotPassword_OlderUnverifiedAccountsForOneMailbox_GetAtMostOneLinkAMinuteBetweenThem()
     {
         using HttpClient client = CreateClient();
         ApplicationUser owner = await CreateUserAsync(confirmed: true);
         // Accounts made before addresses had to be bare; the transport delivers both to the owner's mailbox.
-        ApplicationUser named = await CreateUserAsync(confirmed: true, email: $"Ada <{Address(owner)}>");
-        ApplicationUser shouted = await CreateUserAsync(confirmed: true, email: $"Eve <{Address(owner).ToUpperInvariant()}>");
+        ApplicationUser named = await CreateUserAsync(confirmed: false, email: $"Ada <{Address(owner)}>");
+        ApplicationUser shouted = await CreateUserAsync(confirmed: false, email: $"Eve <{Address(owner).ToUpperInvariant()}>");
         (int Named, int Shouted, int Owner) Sent() =>
             (_outbox.To(Address(named)).Count, _outbox.To(Address(shouted)).Count, _outbox.To(Address(owner)).Count);
 
@@ -635,12 +635,12 @@ public class AccountEmailTests : InMemoryApiTest
     }
 
     [Test]
-    public async Task ForgotPassword_OneOlderAccountRequestedOverAndOver_AnotherForThatMailboxStillGetsLinks()
+    public async Task ForgotPassword_OneOlderUnverifiedAccountRequestedOverAndOver_AnotherForThatMailboxStillGetsLinks()
     {
         using HttpClient client = CreateClient();
         string mailbox = $"{Guid.NewGuid():N}@example.com";
-        ApplicationUser spammed = await CreateUserAsync(confirmed: true, email: $"Eve <{mailbox}>");
-        ApplicationUser other = await CreateUserAsync(confirmed: true, email: $"Ada <{mailbox}>");
+        ApplicationUser spammed = await CreateUserAsync(confirmed: false, email: $"Eve <{mailbox}>");
+        ApplicationUser other = await CreateUserAsync(confirmed: false, email: $"Ada <{mailbox}>");
 
         // Someone always asks for the first account's link just before the other account's owner asks for theirs.
         for (int minute = 0; minute < 5; minute++)
@@ -652,6 +652,20 @@ public class AccountEmailTests : InMemoryApiTest
 
         // The first account's links go at minutes 0, 1 and 3, as its wait doubles, and the other's at 2 and 4.
         await Assert.That((_outbox.To(Address(spammed)).Count, _outbox.To(Address(other)).Count)).IsEqualTo((3, 2));
+    }
+
+    [Test]
+    public async Task ForgotPassword_OlderUnverifiedAccountTookTheMailboxsMinute_VerifiedOneStillGetsItsLink()
+    {
+        using HttpClient client = CreateClient();
+        string mailbox = $"{Guid.NewGuid():N}@example.com";
+        ApplicationUser strangers = await CreateUserAsync(confirmed: false, email: $"Eve <{mailbox}>");
+        ApplicationUser verified = await CreateUserAsync(confirmed: true, email: $"Ada <{mailbox}>");
+
+        using (await ForgotAsync(client, Address(strangers))) { }
+        using (await ForgotAsync(client, Address(verified))) { }
+
+        await Assert.That((_outbox.To(Address(strangers)).Count, _outbox.To(Address(verified)).Count)).IsEqualTo((1, 1));
     }
 
     [Test]
