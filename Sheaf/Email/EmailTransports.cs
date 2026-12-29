@@ -33,6 +33,17 @@ internal sealed class EmailOptions
     public Uri? WebAppUrl { get; set; }
 
     public SmtpOptions Smtp { get; set; } = new();
+
+    /// <summary>
+    /// A link to <paramref name="relative"/> (a path with any query and fragment, no leading slash) in the web app.
+    /// </summary>
+    public Uri WebAppLink(string relative)
+    {
+        Uri webApp = WebAppUrl ?? throw new InvalidOperationException("Email:WebAppUrl is validated at startup.");
+        // A trailing slash keeps any path the web app is served under, e.g. https://example.org/sheaf/.
+        Uri root = webApp.AbsoluteUri.EndsWith('/') ? webApp : new Uri(webApp.AbsoluteUri + "/");
+        return new Uri(root, relative);
+    }
 }
 
 /// <summary>The mail server. Without <see cref="Host"/>, Development and Testing log each message instead of sending it.</summary>
@@ -68,7 +79,9 @@ internal sealed class SmtpEmailTransport(IOptions<EmailOptions> options) : IEmai
 
         using MimeMessage mail = new();
         mail.From.Add(MailboxAddress.Parse(email.From));
-        mail.To.Add(MailboxAddress.Parse(message.To));
+        // Only the address, never a display name from the stored string: account and invitation addresses are validated
+        // as bare addresses, and this keeps any older stored value from putting its own text in the To header.
+        mail.To.Add(new MailboxAddress(string.Empty, MailboxAddress.Parse(message.To).Address));
         mail.Subject = message.Subject;
         mail.Body = new TextPart(TextFormat.Plain) { Text = message.Body };
 

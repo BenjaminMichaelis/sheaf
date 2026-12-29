@@ -204,6 +204,7 @@ else
 
 app.UseMiddleware<CsrfOriginCheck>();
 app.UseAuthentication();
+app.UseMiddleware<AccountHeaderCheck>();
 // After authentication so per-account limits (tracker lookup) can read the user; login limits remain per IP.
 app.UseRateLimiter();
 app.UseAuthorization();

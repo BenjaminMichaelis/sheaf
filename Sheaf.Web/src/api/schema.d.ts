@@ -165,7 +165,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Email a password reset code if the address has an account. At most one per minute. */
+        /** Email a password reset link if the address has an account. The wait between links to one account doubles from a minute up to half an hour. */
         post: operations["ForgotPassword"];
         delete?: never;
         options?: never;
@@ -182,7 +182,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Set a new password with an emailed reset code. This also verifies the email and signs out other sessions within five minutes. */
+        /** Set a new password with the account and token from a reset link, then sign in. This also verifies the email, lifts any lockout and signs out other sessions within five minutes. */
         post: operations["ResetPassword"];
         delete?: never;
         options?: never;
@@ -1197,8 +1197,8 @@ export interface components {
             lastName: string;
         };
         ResetPasswordRequest: {
-            email: string;
-            code: string;
+            userId: string;
+            token: string;
             newPassword: string;
         };
         RoleChangeRequest: {
@@ -1609,12 +1609,14 @@ export interface operations {
             };
         };
         responses: {
-            /** @description No Content */
-            204: {
+            /** @description OK */
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["UserInfo"];
+                };
             };
             /** @description Bad Request */
             400: {

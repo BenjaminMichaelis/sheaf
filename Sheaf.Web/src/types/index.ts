@@ -8,6 +8,8 @@ export type RegisterRequest = components['schemas']['RegisterRequest']
 
 export type ConfirmEmailRequest = components['schemas']['ConfirmEmailRequest']
 
+export type ResetPasswordRequest = components['schemas']['ResetPasswordRequest']
+
 export type ConfirmEmailChangeRequest = components['schemas']['ConfirmEmailChangeRequest']
 
 export type UpdateProfileRequest = components['schemas']['UpdateProfileRequest']

@@ -5,6 +5,7 @@ import { FIRST_CHURCH, SECOND_CHURCH, json, mockApi, renderApp, signedInUser } f
 import { setScreenWidth } from '@/test/screen'
 import Login from '@/pages/Login'
 import Register from '@/pages/Register'
+import Home from '@/pages/Home'
 import Layout from './Layout'
 
 const villageSettings = {
@@ -126,6 +127,21 @@ describe('Layout', () => {
     expect(await screen.findByRole('button', { name: 'Logout' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Open navigation' })).not.toBeInTheDocument()
     expect(screen.queryByRole('navigation', { name: 'Main' })).not.toBeInTheDocument()
+  })
+
+  it('Layout_AccountLookupFails_OffersARetryInsteadOfSigningIn', async () => {
+    mockApi({ 'GET /api/auth/user': () => Promise.reject(new TypeError('Failed to fetch')) })
+
+    renderApp(
+      <Routes>
+        <Route path="/" element={<Layout />}>
+          <Route index element={<Home />} />
+        </Route>
+      </Routes>,
+    )
+
+    expect(await screen.findByRole('button', { name: 'Retry' })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Login' })).not.toBeInTheDocument()
   })
 
   it('Layout_SignedOutFollowsAuthLinks_NavigatesBetweenRegisterAndLogin', async () => {

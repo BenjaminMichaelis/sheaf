@@ -38,9 +38,9 @@ internal static class AccountEndpoints
         anonymous.MapPost("/resend-confirmation", ResendConfirmationAsync).WithName("ResendConfirmation").WithAccountResponses()
             .WithSummary("Email a new verification code if the address has an unverified account. At most one per minute.");
         anonymous.MapPost("/forgot-password", ForgotPasswordAsync).WithName("ForgotPassword").WithAccountResponses()
-            .WithSummary("Email a password reset code if the address has an account. At most one per minute.");
+            .WithSummary("Email a password reset link if the address has an account. The wait between links to one account doubles from a minute up to half an hour.");
         anonymous.MapPost("/reset-password", ResetPasswordAsync).WithName("ResetPassword").WithAccountResponses()
-            .WithSummary("Set a new password with an emailed reset code. This also verifies the email and signs out other sessions within five minutes.");
+            .WithSummary("Set a new password with the account and token from a reset link, then sign in. This also verifies the email, lifts any lockout and signs out other sessions within five minutes.");
         signedIn.MapPut("/profile", UpdateProfileAsync).WithName("UpdateProfile").WithAccountResponses()
             .WithSummary("Change the signed-in account's name.");
         signedIn.MapPost("/email", ChangeEmailAsync).WithName("ChangeEmail").WithAccountResponses()
@@ -94,7 +94,7 @@ internal static class AccountEndpoints
         {
             // Creating an account hashes the password; do the same work here so response time doesn't tell an existing
             // address from a new one.
-            _ = userManager.PasswordHasher.HashPassword(candidate, request.Password);
+            HashLikeAPasswordCheck(userManager, email, request.Password);
         }
 
         // Registration never changes an existing account: every account was marked unverified when verification
@@ -131,9 +131,12 @@ internal static class AccountEndpoints
         // The code proves the caller owns the address, so their password wins over whatever was set when the account
         // was created: someone who registered another person's address first can't keep a way in.
         user.PasswordHash = userManager.PasswordHasher.HashPassword(user, request.Password);
-        if (await ProvenOwnerAsync(userManager, user) is { } problem)
+        IdentityResult saved = await SaveProvenOwnerAsync(userManager, user);
+        if (!saved.Succeeded)
         {
-            return problem;
+            // A code works once, so it can't be checked again after reloading. Another save got in first; asking for a
+            // new code is the way on, so say the code didn't work rather than show Identity's message.
+            return IsConcurrencyFailure(userManager, saved) ? InvalidCode() : ToValidationProblem(saved);
         }
         await signInManager.SignInAsync(user, isPersistent: false);
         return TypedResults.Ok(await sessions.UserInfoAsync(user, cancellationToken));
@@ -154,29 +157,58 @@ internal static class AccountEndpoints
     {
         if (await userManager.FindByEmailAsync(request.Email.Trim()) is { } user)
         {
-            await emails.SendPasswordResetCodeAsync(user);
+            await emails.SendPasswordResetLinkAsync(user);
         }
         return TypedResults.Accepted((string?)null);
     }
 
-    private static async Task<Results<NoContent, ValidationProblem>> ResetPasswordAsync(
-        ResetPasswordRequest request, UserManager<ApplicationUser> userManager)
+    /// <summary>
+    /// Sets a new password from a reset link, then signs in. Signing in here, rather than sending the person back to
+    /// the sign-in page, means someone holding the account locked can't lock it again before the owner gets in.
+    /// </summary>
+    private static async Task<Results<Ok<UserInfo>, ValidationProblem>> ResetPasswordAsync(
+        ResetPasswordRequest request, UserManager<ApplicationUser> userManager, SignInManager<ApplicationUser> signInManager,
+        ApplicationDbContext db, AccountEmails emails, ChurchSessions sessions, CancellationToken cancellationToken)
     {
-        string email = request.Email.Trim();
-        ApplicationUser? user = await userManager.FindByEmailAsync(email);
-        if (await PasswordProblemAsync(userManager, user ?? Candidate(email), request.NewPassword) is { } passwordProblem)
+        ApplicationUser? user = await userManager.FindByIdAsync(request.UserId);
+        if (await PasswordProblemAsync(userManager, user ?? Candidate(""), request.NewPassword) is { } passwordProblem)
         {
             return passwordProblem;
         }
-        if (user is null
-            || !await userManager.VerifyUserTokenAsync(user, userManager.Options.Tokens.PasswordResetTokenProvider,
-                UserManager<ApplicationUser>.ResetPasswordTokenPurpose, request.Code))
-        {
-            return InvalidCode();
-        }
 
-        user.PasswordHash = userManager.PasswordHasher.HashPassword(user, request.NewPassword);
-        return await ProvenOwnerAsync(userManager, user) is { } problem ? problem : TypedResults.NoContent();
+        // Any save to the account meanwhile (a stranger's failed sign-in, say) fails this one on the concurrency stamp
+        // without voiding the link, so reload and check the link again rather than calling it spent.
+        for (int attempt = 1; ; attempt++)
+        {
+            if (user is null
+                || !await userManager.VerifyUserTokenAsync(user, userManager.Options.Tokens.PasswordResetTokenProvider,
+                    UserManager<ApplicationUser>.ResetPasswordTokenPurpose, request.Token))
+            {
+                return InvalidResetLink();
+            }
+
+            user.PasswordHash = userManager.PasswordHasher.HashPassword(user, request.NewPassword);
+            IdentityResult saved = await SaveProvenOwnerAsync(userManager, user);
+            if (saved.Succeeded)
+            {
+                break;
+            }
+            if (!IsConcurrencyFailure(userManager, saved))
+            {
+                return ToValidationProblem(saved);
+            }
+            if (attempt == MaxResetSaveAttempts)
+            {
+                // The link is still good, so this isn't keyed to it: the person can submit again.
+                return Problem("", "Your account changed while the new password was being saved. Try again.");
+            }
+            await db.Entry(user).ReloadAsync(cancellationToken);
+            // Reloading a deleted account detaches it.
+            user = db.Entry(user).State == EntityState.Detached ? null : user;
+        }
+        emails.ResetLinkUsed(user);
+        await signInManager.SignInAsync(user, isPersistent: false);
+        return TypedResults.Ok(await sessions.UserInfoAsync(user, cancellationToken));
     }
 
     private static async Task<Results<Ok<UserInfo>, ValidationProblem, UnauthorizedHttpResult>> UpdateProfileAsync(
@@ -261,6 +293,8 @@ internal static class AccountEndpoints
     {
         if (await userManager.IsLockedOutAsync(user))
         {
+            // Same cost as checking the password, so a locked account doesn't answer faster than any other.
+            HashLikeAPasswordCheck(userManager, user.Email ?? "", password);
             return false;
         }
         if (!await userManager.CheckPasswordAsync(user, password ?? ""))
@@ -273,17 +307,38 @@ internal static class AccountEndpoints
     }
 
     /// <summary>
-    /// Saves an account after its holder proved they own its email with a code: the email is verified, any lockout is
-    /// lifted, and a new security stamp voids other sessions and outstanding codes. One save, so it can't half-apply.
+    /// Hashes <paramref name="password"/> and discards the result: the same work as creating an account, and as checking
+    /// a password stored with the current hasher settings (checking runs the stored hash's own iteration count).
+    /// Branches that would otherwise answer without hashing call this, so response time doesn't tell whether an address
+    /// has an account or is locked out.
     /// </summary>
-    private static async Task<ValidationProblem?> ProvenOwnerAsync(UserManager<ApplicationUser> userManager, ApplicationUser user)
+    internal static void HashLikeAPasswordCheck(UserManager<ApplicationUser> userManager, string email, string? password) =>
+        _ = userManager.PasswordHasher.HashPassword(Candidate(email), password ?? "");
+
+    /// <summary>
+    /// Saves an account after its holder proved they own its email with a code or link: the email is verified, any
+    /// lockout is lifted, and a new security stamp voids other sessions and outstanding codes and links. One save, so it
+    /// can't half-apply.
+    /// </summary>
+    private static Task<IdentityResult> SaveProvenOwnerAsync(UserManager<ApplicationUser> userManager, ApplicationUser user)
     {
         user.EmailConfirmed = true;
         user.AccessFailedCount = 0;
         user.LockoutEnd = null;
-        IdentityResult saved = await userManager.UpdateSecurityStampAsync(user);
-        return saved.Succeeded ? null : ToValidationProblem(saved);
+        return userManager.UpdateSecurityStampAsync(user);
     }
+
+    private static bool IsConcurrencyFailure(UserManager<ApplicationUser> userManager, IdentityResult result)
+    {
+        string concurrencyFailure = userManager.ErrorDescriber.ConcurrencyFailure().Code;
+        return result.Errors.Any(error => error.Code == concurrencyFailure);
+    }
+
+    /// <summary>How many times a reset tries to save when other saves to the account keep getting in first.</summary>
+    private const int MaxResetSaveAttempts = 3;
+
+    private static ValidationProblem InvalidResetLink() => Problem(nameof(ResetPasswordRequest.Token),
+        "This reset link is incorrect or has expired. Request a new one and try again.");
 
     /// <summary>
     /// Runs a save that sets <paramref name="user"/>'s email. Identity checks uniqueness before saving, so two requests
@@ -344,11 +399,17 @@ internal static class AccountValidation
     internal const string EnterEmail = "Enter a valid email address.";
     internal const string EnterCode = "Enter the six-digit code from the email.";
     internal const int CodeMaxLength = 12;
+    internal const string InvalidResetLink = "This reset link is incomplete. Open the link from the email again.";
+    /// <summary>Account ids are GUID strings; this only bounds what is read.</summary>
+    internal const int UserIdMaxLength = 64;
+    /// <summary>Reset tokens are a few hundred characters of Data Protection output; this only bounds what is read.</summary>
+    internal const int ResetTokenMaxLength = 2048;
 }
 
 /// <summary>A new account. Its name is what Staff see when they invite or link it.</summary>
 public sealed record RegisterRequest(
     [Required(ErrorMessage = AccountValidation.EnterEmail), EmailAddress(ErrorMessage = AccountValidation.EnterEmail),
+        BareEmailAddress(ErrorMessage = AccountValidation.EnterEmail),
         StringLength(ApplicationUser.EmailMaxLength, ErrorMessage = AccountValidation.EnterEmail)] string Email,
     [Required] string Password,
     // nameof(Password) isn't in scope inside a positional parameter list, so the name is spelled out.
@@ -373,15 +434,18 @@ public sealed record UpdateProfileRequest(
 /// <summary>An address to send a code to.</summary>
 public sealed record EmailRequest([Required(ErrorMessage = AccountValidation.EnterEmail)] string Email);
 
-/// <summary>An emailed reset code and the new password.</summary>
+/// <summary>The account and token from a reset email's link, and the new password.</summary>
 public sealed record ResetPasswordRequest(
-    [Required(ErrorMessage = AccountValidation.EnterEmail)] string Email,
-    [Required(ErrorMessage = AccountValidation.EnterCode), StringLength(AccountValidation.CodeMaxLength)] string Code,
+    [Required(ErrorMessage = AccountValidation.InvalidResetLink), StringLength(AccountValidation.UserIdMaxLength,
+        ErrorMessage = AccountValidation.InvalidResetLink)] string UserId,
+    [Required(ErrorMessage = AccountValidation.InvalidResetLink), StringLength(AccountValidation.ResetTokenMaxLength,
+        ErrorMessage = AccountValidation.InvalidResetLink)] string Token,
     [Required] string NewPassword);
 
 /// <summary>The new sign-in address, with the current password to show the account holder is asking.</summary>
 public sealed record ChangeEmailRequest(
     [Required(ErrorMessage = AccountValidation.EnterEmail), EmailAddress(ErrorMessage = AccountValidation.EnterEmail),
+        BareEmailAddress(ErrorMessage = AccountValidation.EnterEmail),
         StringLength(ApplicationUser.EmailMaxLength, ErrorMessage = AccountValidation.EnterEmail)] string NewEmail,
     [Required] string CurrentPassword);
 

@@ -1,6 +1,9 @@
 using System.Collections.Concurrent;
 using System.Text.RegularExpressions;
 
+using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.Extensions.Primitives;
+
 using Sheaf.Email;
 
 namespace Sheaf.Api.Tests;
@@ -33,6 +36,22 @@ internal sealed partial class CapturingOutbox : IEmailOutbox
     public static string? CodeIn(EmailMessage message) =>
         CodePattern().Match(message.Body) is { Success: true } match ? match.Value : null;
 
+    /// <summary>The account and token in the reset link of the latest email to <paramref name="email"/>.</summary>
+    public (string UserId, string Token) LatestResetLink(string email)
+    {
+        EmailMessage message = To(email)[^1];
+        Uri link = new(LinkPattern().Match(message.Body) is { Success: true } match
+            ? match.Value
+            : throw new InvalidOperationException($"The last email to {email} had no link."));
+        // Parsed the way a browser's URLSearchParams reads it, which turns an unencoded '+' into a space, so a link
+        // that didn't encode the token fails here.
+        Dictionary<string, StringValues> values = QueryHelpers.ParseQuery(link.Fragment.TrimStart('#'));
+        return (values["user"].ToString(), values["token"].ToString());
+    }
+
     [GeneratedRegex(@"\b\d{6}\b")]
     private static partial Regex CodePattern();
+
+    [GeneratedRegex(@"https?://\S+")]
+    private static partial Regex LinkPattern();
 }

@@ -39,13 +39,16 @@ public static class DependencyInjection
                 // Six-digit codes instead of long link tokens: they can be typed on any device, so web and mobile
                 // verify the same way without deep links. See EmailCodeTokenProvider for how guessing is bounded.
                 options.Tokens.EmailConfirmationTokenProvider = EmailCodeTokenProvider.ProviderName;
-                options.Tokens.PasswordResetTokenProvider = EmailCodeTokenProvider.ProviderName;
                 options.Tokens.ChangeEmailTokenProvider = EmailCodeTokenProvider.ProviderName;
+                // Password reset is the way out of a lockout, so it uses a link that can't be guessed and needs no
+                // per-account limits anyone could use up. See PasswordResetTokenProvider.
+                options.Tokens.PasswordResetTokenProvider = PasswordResetTokenProvider.ProviderName;
             })
             .AddEntityFrameworkStores<ApplicationDbContext>()
             .AddSignInManager()
             .AddDefaultTokenProviders()
-            .AddTokenProvider<EmailCodeTokenProvider>(EmailCodeTokenProvider.ProviderName);
+            .AddTokenProvider<EmailCodeTokenProvider>(EmailCodeTokenProvider.ProviderName)
+            .AddTokenProvider<PasswordResetTokenProvider>(PasswordResetTokenProvider.ProviderName);
             builder.Services.TryAddSingleton(TimeProvider.System);
 
             return builder;

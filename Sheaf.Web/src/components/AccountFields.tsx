@@ -69,6 +69,7 @@ interface NewPasswordFieldsProps {
   onPasswordChange: (value: string) => void
   onConfirmPasswordChange: (value: string) => void
   label?: string
+  autoFocus?: boolean
 }
 
 /** A new password typed twice. Check it with `passwordMismatch` from `@/services/passwords` before submitting. */
@@ -78,6 +79,7 @@ export function NewPasswordFields({
   onPasswordChange,
   onConfirmPasswordChange,
   label = 'New password',
+  autoFocus = false,
 }: NewPasswordFieldsProps) {
   return (
     <>
@@ -89,6 +91,7 @@ export function NewPasswordFields({
         onChange={(e) => onPasswordChange(e.target.value)}
         margin="normal"
         required
+        autoFocus={autoFocus}
         autoComplete="new-password"
         data-testid="password-input"
       />

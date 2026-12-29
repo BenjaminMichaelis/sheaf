@@ -325,7 +325,7 @@
         "tags": [
           "Auth"
         ],
-        "summary": "Email a password reset code if the address has an account. At most one per minute.",
+        "summary": "Email a password reset link if the address has an account. The wait between links to one account doubles from a minute up to half an hour.",
         "operationId": "ForgotPassword",
         "requestBody": {
           "content": {
@@ -372,7 +372,7 @@
         "tags": [
           "Auth"
         ],
-        "summary": "Set a new password with an emailed reset code. This also verifies the email and signs out other sessions within five minutes.",
+        "summary": "Set a new password with the account and token from a reset link, then sign in. This also verifies the email, lifts any lockout and signs out other sessions within five minutes.",
         "operationId": "ResetPassword",
         "requestBody": {
           "content": {
@@ -385,8 +385,15 @@
           "required": true
         },
         "responses": {
-          "204": {
-            "description": "No Content"
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserInfo"
+                }
+              }
+            }
           },
           "400": {
             "description": "Bad Request",
@@ -5911,16 +5918,16 @@
       },
       "ResetPasswordRequest": {
         "required": [
-          "email",
-          "code",
+          "userId",
+          "token",
           "newPassword"
         ],
         "type": "object",
         "properties": {
-          "email": {
+          "userId": {
             "type": "string"
           },
-          "code": {
+          "token": {
             "type": "string"
           },
           "newPassword": {

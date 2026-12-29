@@ -29,12 +29,6 @@ internal sealed class InvitationEmails(IEmailOutbox outbox, IOptions<EmailOption
             + "If you weren't expecting this, you can ignore this email."), cancellationToken);
     }
 
-    internal Uri Link(Guid churchId, string token)
-    {
-        Uri webApp = options.Value.WebAppUrl
-            ?? throw new InvalidOperationException("Email:WebAppUrl is validated at startup.");
-        // A trailing slash keeps any path the web app is served under, e.g. https://example.org/sheaf/.
-        Uri root = webApp.AbsoluteUri.EndsWith('/') ? webApp : new Uri(webApp.AbsoluteUri + "/");
-        return new Uri(root, $"{AcceptPath}?church={churchId:D}#token={token}");
-    }
+    internal Uri Link(Guid churchId, string token) =>
+        options.Value.WebAppLink($"{AcceptPath}?church={churchId:D}#token={token}");
 }

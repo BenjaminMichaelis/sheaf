@@ -37,7 +37,7 @@ interface NavItem {
 
 export default function Layout() {
   const navigate = useNavigate()
-  const { user, logout } = useAuth()
+  const { user, lookupFailed, logout } = useAuth()
   const { church, labels, can } = useChurch()
   // Under createRoot the first render already reads the real width (mui.com/material-ui/react-use-media-query).
   const isDesktop = useMediaQuery(useMuiTheme().breakpoints.up('md'))
@@ -107,7 +107,7 @@ export default function Layout() {
                 Logout
               </Button>
             </>
-          ) : (
+          ) : lookupFailed ? null : (
             <>
               <Button color="inherit" href="/login">
                 Login
