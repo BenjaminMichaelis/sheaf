@@ -95,8 +95,9 @@ addresses must be bare (`ada@example.org`, not `Ada <ada@example.org>`), so the
 display-name, comment and route forms of one address can't become separate accounts.
 Provider aliases (`ada+1@example.org`, Gmail's dots) still can, and each such account has
 its own email limits; the per-IP rate limit is what bounds those. Accounts made in those forms
-before they were refused share one set of waits between emails per mailbox, separate from the
-bare address's own, so they can neither multiply its mail nor hold up its owner.
+before they were refused share a one-minute wait between emails of a kind per mailbox, separate
+from the bare address's own, so they can't hold up its owner. Reset links also keep each
+account's own doubling wait, so asking for one account's links can't stop another's.
 
 Verification and email-change codes exist only once emailed (`EmailCodeTokenProvider`,
 stored in `AspNetUserTokens`). Each works once, expires after 10 minutes, is discarded

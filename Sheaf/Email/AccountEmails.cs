@@ -60,7 +60,12 @@ internal sealed class AccountEmails(
     /// </summary>
     public async Task SendPasswordResetLinkAsync(ApplicationUser user)
     {
-        if (!cooldown.TryStartEscalating(ResetCooldownKey(user), MaxResetLinkWait))
+        // A link only resets its own account, so the escalating wait is always the account's own; sharing it would let
+        // someone who keeps asking for one account's links stop another's. Older accounts for one mailbox also share a
+        // plain minute between links, which only a link that is sent uses up.
+        string owner = CooldownOwner(user);
+        string? mailboxKey = owner == user.Id ? null : $"reset:{owner}";
+        if (!cooldown.TryStartEscalating(ResetCooldownKey(user), MaxResetLinkWait, mailboxKey))
         {
             return;
         }
@@ -80,7 +85,7 @@ internal sealed class AccountEmails(
     /// <summary>The longest wait between reset links. Must stay under the links' lifetime.</summary>
     internal static readonly TimeSpan MaxResetLinkWait = TimeSpan.FromMinutes(30);
 
-    private static string ResetCooldownKey(ApplicationUser user) => $"reset:{CooldownOwner(user)}";
+    private static string ResetCooldownKey(ApplicationUser user) => $"reset:{user.Id}";
 
     /// <summary>A link lifetime in words, such as "1 hour" or "90 minutes".</summary>
     internal static string Describe(TimeSpan lifetime) => lifetime.TotalMinutes % 60 == 0
@@ -131,7 +136,7 @@ internal sealed class AccountEmails(
         await codes.CanIssueAsync(users, user, purpose, passwordProven) && cooldown.TryStart(cooldownKey);
 
     /// <summary>
-    /// Whose cooldown <paramref name="user"/>'s mail counts toward: normally the account's own. Accounts from before
+    /// Whose one-minute cooldown <paramref name="user"/>'s mail counts toward: normally the account's own. Accounts from before
     /// addresses had to be bare (<see cref="BareEmailAddressAttribute"/>) can hold other forms of an address, such as
     /// <c>Ada &lt;ada@example.org&gt;</c>. Those share one cooldown per mailbox, so they can't multiply what it receives,
     /// but not the bare address's own, or asking for mail to one of them would use up its owner's.

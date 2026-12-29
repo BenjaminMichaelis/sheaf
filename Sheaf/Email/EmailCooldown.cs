@@ -57,9 +57,11 @@ internal sealed class EmailCooldown(TimeProvider time)
     /// Like <see cref="TryStart"/>, but each send doubles the wait before the next one, from a minute up to
     /// <paramref name="ceiling"/>. A day without a send, or <see cref="Forget"/>, starts it at a minute again. For mail
     /// with no other daily limit: someone requesting it over and over gets the owner a few dozen emails a day, not
-    /// one a minute.
+    /// one a minute. With a <paramref name="sharedKey"/>, that key's <see cref="TryStart"/> must allow the send too. It is
+    /// asked only once <paramref name="key"/>'s own wait is over, so refused sends don't use it up, and a send it
+    /// refuses doesn't count toward <paramref name="key"/>'s wait.
     /// </summary>
-    public bool TryStartEscalating(string key, TimeSpan ceiling)
+    public bool TryStartEscalating(string key, TimeSpan ceiling, string? sharedKey = null)
     {
         DateTimeOffset now = time.GetUtcNow();
         if (PruneIsDue(ref _nextEscalatingPrune, now) && _escalating.Count > PruneThreshold)
@@ -75,13 +77,15 @@ internal sealed class EmailCooldown(TimeProvider time)
 
         while (true)
         {
-            if (_escalating.TryGetValue(key, out Escalation previous))
+            bool sentBefore = _escalating.TryGetValue(key, out Escalation previous);
+            TimeSpan sinceLast = now - previous.Last;
+            if ((sentBefore && sinceLast < previous.Wait) || (sharedKey is not null && !TryStart(sharedKey)))
             {
-                TimeSpan sinceLast = now - previous.Last;
-                if (sinceLast < previous.Wait)
-                {
-                    return false;
-                }
+                return false;
+            }
+
+            if (sentBefore)
+            {
                 TimeSpan wait = sinceLast >= QuietPeriod ? Interval : Min(previous.Wait * 2, ceiling);
                 if (_escalating.TryUpdate(key, new Escalation(now, wait), previous))
                 {

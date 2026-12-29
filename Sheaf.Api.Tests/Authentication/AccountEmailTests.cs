@@ -613,27 +613,45 @@ public class AccountEmailTests : InMemoryApiTest
     }
 
     [Test]
-    public async Task ForgotPassword_OlderAccountsForOneMailbox_ShareAWaitThatNeverHoldsUpTheOwner()
+    public async Task ForgotPassword_OlderAccountsForOneMailbox_GetAtMostOneLinkAMinuteBetweenThem()
     {
         using HttpClient client = CreateClient();
         ApplicationUser owner = await CreateUserAsync(confirmed: true);
         // Accounts made before addresses had to be bare; the transport delivers both to the owner's mailbox.
         ApplicationUser named = await CreateUserAsync(confirmed: true, email: $"Ada <{Address(owner)}>");
         ApplicationUser shouted = await CreateUserAsync(confirmed: true, email: $"Eve <{Address(owner).ToUpperInvariant()}>");
-        int SentToOlder() => _outbox.To(Address(named)).Count + _outbox.To(Address(shouted)).Count;
+        (int Named, int Shouted, int Owner) Sent() =>
+            (_outbox.To(Address(named)).Count, _outbox.To(Address(shouted)).Count, _outbox.To(Address(owner)).Count);
 
         using (await ForgotAsync(client, Address(named))) { }
         using (await ForgotAsync(client, Address(shouted))) { }
         using (await ForgotAsync(client, Address(owner))) { }
-        await Assert.That((SentToOlder(), _outbox.To(Address(owner)).Count)).IsEqualTo((1, 1));
+        await Assert.That(Sent()).IsEqualTo((1, 0, 1));
 
-        // The second link doubles the wait for both older accounts.
         Time.Advance(TimeSpan.FromMinutes(1));
         using (await ForgotAsync(client, Address(shouted))) { }
-        Time.Advance(TimeSpan.FromMinutes(1));
-        using (await ForgotAsync(client, Address(named))) { }
 
-        await Assert.That(SentToOlder()).IsEqualTo(2);
+        await Assert.That(Sent()).IsEqualTo((1, 1, 1));
+    }
+
+    [Test]
+    public async Task ForgotPassword_OneOlderAccountRequestedOverAndOver_AnotherForThatMailboxStillGetsLinks()
+    {
+        using HttpClient client = CreateClient();
+        string mailbox = $"{Guid.NewGuid():N}@example.com";
+        ApplicationUser spammed = await CreateUserAsync(confirmed: true, email: $"Eve <{mailbox}>");
+        ApplicationUser other = await CreateUserAsync(confirmed: true, email: $"Ada <{mailbox}>");
+
+        // Someone always asks for the first account's link just before the other account's owner asks for theirs.
+        for (int minute = 0; minute < 5; minute++)
+        {
+            using (await ForgotAsync(client, Address(spammed))) { }
+            using (await ForgotAsync(client, Address(other))) { }
+            Time.Advance(TimeSpan.FromMinutes(1));
+        }
+
+        // The first account's links go at minutes 0, 1 and 3, as its wait doubles, and the other's at 2 and 4.
+        await Assert.That((_outbox.To(Address(spammed)).Count, _outbox.To(Address(other)).Count)).IsEqualTo((3, 2));
     }
 
     [Test]
