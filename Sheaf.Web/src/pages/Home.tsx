@@ -7,11 +7,12 @@ import Paper from '@mui/material/Paper'
 import Typography from '@mui/material/Typography'
 import Container from '@mui/material/Container'
 import { useSnackbar } from 'notistack'
+import AccountUnknownAlert from '@/components/AccountUnknownAlert'
 import { useAuth } from '@/contexts/AuthContext'
 import { useChurch } from '@/contexts/ChurchContext'
 
 export default function Home() {
-  const { user } = useAuth()
+  const { user, lookupFailed } = useAuth()
   const { church, churches, labels } = useChurch()
 
   if (user?.isAuthenticated && church === null) {
@@ -40,6 +41,7 @@ export default function Home() {
         Sheaf
       </Typography>
       <Typography color="text.secondary">Leader-first relational capture for churches.</Typography>
+      {lookupFailed && <AccountUnknownAlert sx={{ mt: 2 }} />}
     </Container>
   )
 }

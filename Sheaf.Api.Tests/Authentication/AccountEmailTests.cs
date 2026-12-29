@@ -206,6 +206,62 @@ public class AccountEmailTests : InMemoryApiTest
     }
 
     [Test]
+    [Arguments("own", HttpStatusCode.OK)]
+    [Arguments(null, HttpStatusCode.OK)]
+    [Arguments("other", HttpStatusCode.Conflict)]
+    [Arguments("not-an-id", HttpStatusCode.Conflict)]
+    public async Task UpdateProfile_NamesAnAccount_RunsOnlyIfItIsTheOneSignedIn(string? named, HttpStatusCode expected)
+    {
+        using HttpClient client = CreateClient();
+        ApplicationUser user = await CreateUserAsync(confirmed: true);
+        ApplicationUser other = await CreateUserAsync(confirmed: true);
+        string cookie = await LoginAsync(client, Address(user), Password);
+        using HttpRequestMessage request = new(HttpMethod.Put, "/api/auth/profile")
+        {
+            Content = JsonContent.Create(new UpdateProfileRequest("Lena", "Leader"))
+        };
+        request.Headers.Add(HeaderNames.Cookie, cookie);
+        if (named is not null)
+        {
+            string value = named switch { "own" => user.Id, "other" => other.Id, _ => named };
+            await Assert.That(request.Headers.TryAddWithoutValidation("X-Sheaf-Account", value)).IsTrue();
+        }
+
+        using HttpResponseMessage response = await client.SendAsync(request);
+
+        await Assert.That(response.StatusCode).IsEqualTo(expected);
+        string? firstName = null;
+        await InScopeAsync(async services => firstName =
+            (await services.GetRequiredService<UserManager<ApplicationUser>>().FindByIdAsync(user.Id))?.FirstName);
+        await Assert.That(firstName).IsEqualTo(expected == HttpStatusCode.OK ? "Lena" : "Ada");
+        if (expected == HttpStatusCode.Conflict)
+        {
+            using JsonDocument problem = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            await Assert.That(problem.RootElement.GetProperty("type").GetString())
+                .IsEqualTo("tag:sheaf,2026:problems/account-header-conflict");
+        }
+    }
+
+    [Test]
+    public async Task Login_NamesThePreviousAccount_StillSignsIn()
+    {
+        using HttpClient client = CreateClient();
+        ApplicationUser previous = await CreateUserAsync(confirmed: true);
+        ApplicationUser next = await CreateUserAsync(confirmed: true);
+        string cookie = await LoginAsync(client, Address(next), Password);
+        using HttpRequestMessage request = new(HttpMethod.Post, "/api/auth/login")
+        {
+            Content = JsonContent.Create(new LoginRequest(Address(next), Password))
+        };
+        request.Headers.Add(HeaderNames.Cookie, cookie);
+        request.Headers.Add("X-Sheaf-Account", previous.Id);
+
+        using HttpResponseMessage response = await client.SendAsync(request);
+
+        await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.OK);
+    }
+
+    [Test]
     public async Task UpdateProfile_BlankName_ReturnsFieldError()
     {
         using HttpClient client = CreateClient();
@@ -554,6 +610,30 @@ public class AccountEmailTests : InMemoryApiTest
         using (await ForgotAsync(client, Address(user))) { }
 
         await Assert.That(_outbox.To(Address(user)).Count).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task ForgotPassword_OlderAccountsForOneMailbox_ShareAWaitThatNeverHoldsUpTheOwner()
+    {
+        using HttpClient client = CreateClient();
+        ApplicationUser owner = await CreateUserAsync(confirmed: true);
+        // Accounts made before addresses had to be bare; the transport delivers both to the owner's mailbox.
+        ApplicationUser named = await CreateUserAsync(confirmed: true, email: $"Ada <{Address(owner)}>");
+        ApplicationUser shouted = await CreateUserAsync(confirmed: true, email: $"Eve <{Address(owner).ToUpperInvariant()}>");
+        int SentToOlder() => _outbox.To(Address(named)).Count + _outbox.To(Address(shouted)).Count;
+
+        using (await ForgotAsync(client, Address(named))) { }
+        using (await ForgotAsync(client, Address(shouted))) { }
+        using (await ForgotAsync(client, Address(owner))) { }
+        await Assert.That((SentToOlder(), _outbox.To(Address(owner)).Count)).IsEqualTo((1, 1));
+
+        // The second link doubles the wait for both older accounts.
+        Time.Advance(TimeSpan.FromMinutes(1));
+        using (await ForgotAsync(client, Address(shouted))) { }
+        Time.Advance(TimeSpan.FromMinutes(1));
+        using (await ForgotAsync(client, Address(named))) { }
+
+        await Assert.That(SentToOlder()).IsEqualTo(2);
     }
 
     [Test]

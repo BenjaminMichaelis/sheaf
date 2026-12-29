@@ -7,6 +7,7 @@ import Link from '@mui/material/Link'
 import Typography from '@mui/material/Typography'
 import { useSnackbar } from 'notistack'
 import FormCard from '@/components/FormCard'
+import AccountUnknownAlert from '@/components/AccountUnknownAlert'
 import { NewPasswordFields } from '@/components/AccountFields'
 import { useAuth } from '@/contexts/AuthContext'
 import { ApiError, errorText } from '@/services/apiClient'
@@ -21,7 +22,7 @@ import { parseResetLink, RESET_PASSWORD_PATH, type ResetLink } from '@/utils/res
 export default function ResetPassword() {
   const location = useLocation()
   const navigate = useNavigate()
-  const { user, loading: accountLoading, resetPassword } = useAuth()
+  const { user, loading: accountLoading, lookupFailed, resetPassword } = useAuth()
   const { enqueueSnackbar } = useSnackbar()
   const [link, setLink] = useState(() => parseResetLink(location.hash))
   const [readHash, setReadHash] = useState(location.hash)
@@ -111,6 +112,7 @@ export default function ResetPassword() {
         </Alert>
       ) : (
         <Box component="form" onSubmit={handleSubmit} sx={{ mt: 2 }}>
+          {lookupFailed && <AccountUnknownAlert sx={{ mb: 1 }} />}
           {otherAccount && (
             <Alert severity="info" sx={{ mb: 1 }} data-testid="other-account">
               This link is for a different account than the one you're signed in as ({user?.email}). Setting a password
@@ -132,6 +134,7 @@ export default function ResetPassword() {
             sx={{ mt: 3 }}
             // Until the signed-in account is known, the page can't warn that the link is for a different one.
             loading={loading || accountLoading}
+            disabled={lookupFailed}
             data-testid="reset-button"
           >
             Set new password

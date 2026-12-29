@@ -1,6 +1,8 @@
+import { Fragment } from 'react'
 import { Navigate } from 'react-router-dom'
 import { useAuth } from '@/contexts/AuthContext'
 import { useChurch } from '@/contexts/ChurchContext'
+import AccountUnknownAlert from './AccountUnknownAlert'
 import { Loading } from './Feedback'
 
 interface ProtectedRouteProps {
@@ -10,11 +12,15 @@ interface ProtectedRouteProps {
 }
 
 export default function ProtectedRoute({ children, requireChurch = false }: ProtectedRouteProps) {
-  const { user, loading } = useAuth()
+  const { user, loading, lookupFailed } = useAuth()
   const { church } = useChurch()
 
   if (loading) {
     return <Loading sx={{ alignItems: 'center', minHeight: '50vh' }} />
+  }
+
+  if (lookupFailed) {
+    return <AccountUnknownAlert />
   }
 
   if (!user?.isAuthenticated) {
@@ -25,5 +31,6 @@ export default function ProtectedRoute({ children, requireChurch = false }: Prot
     return <Navigate to="/" replace />
   }
 
-  return <>{children}</>
+  // What a page holds (a name being edited, say) belongs to the account it was opened as.
+  return <Fragment key={user.userId}>{children}</Fragment>
 }

@@ -11,9 +11,11 @@ import {
   UpdateProfileRequest,
 } from '@/types'
 import {
+  AccountChangedError,
   apiClient,
   ApiError,
   confirmSessionAccount,
+  currentSession,
   EMAIL_NOT_CONFIRMED,
   onLateResponse,
   requireData,
@@ -26,6 +28,8 @@ import type { InvitationLink } from '@/utils/invitationLink'
 interface AuthContextType {
   user: UserInfo | null
   loading: boolean
+  /** The last lookup of who is signed in failed, so `user` is null because it isn't known, not because nobody is. */
+  lookupFailed: boolean
   /** Set after sign-up, or after a sign-in the server refused until the email is verified. */
   pendingVerification: PendingVerification | null
   /** Signs in. Throws an {@link ApiError}; when it is {@link EMAIL_NOT_CONFIRMED}, `pendingVerification` is set first. */
@@ -65,15 +69,29 @@ function accountIdOf(user: UserInfo | null) {
   return user?.isAuthenticated ? (user.userId ?? null) : null
 }
 
+/** Asks the API who is signed in. A 401 is an answer too: nobody. Any other failure means it isn't known. */
+async function fetchUser(): Promise<UserInfo> {
+  try {
+    return requireData(await apiClient.GET('/api/auth/user'), 'User')
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 401) return { isAuthenticated: false, churches: [] }
+
+    throw error
+  }
+}
+
 const AuthContext = createContext<AuthContextType | undefined>(undefined)
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<UserInfo | null>(null)
   const [loading, setLoading] = useState(true)
+  const [lookupFailed, setLookupFailed] = useState(false)
   const [pendingVerification, setPendingVerification] = useState<PendingVerification | null>(null)
   const queryClient = useQueryClient()
   // Counts lookups and account changes, so a response that something newer has overtaken is ignored.
   const identityVersion = useRef(0)
+  // Whether `user` is known. While it isn't, a failed lookup can't fall back on what is shown.
+  const identityKnown = useRef(false)
   const accountChannel = useRef<BroadcastChannel | null>(null)
 
   // Church queries are keyed by church, so nothing cached for one church is shown under another; these drop what is no
@@ -86,13 +104,28 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [queryClient],
   )
 
+  const showUser = useCallback((next: UserInfo | null) => {
+    identityKnown.current = true
+    setUser(next)
+    setLookupFailed(false)
+    setLoading(false)
+  }, [])
+
+  const showLookupFailed = useCallback(() => {
+    identityKnown.current = false
+    setUser(null)
+    setLookupFailed(true)
+    setLoading(false)
+  }, [])
+
   const tellOtherTabs = useCallback((userId: string | null) => {
     accountChannel.current?.postMessage({ userId } satisfies AccountChange)
   }, [])
 
   /**
    * Looks up who is signed in and shows them. Returns their id (null: nobody), or undefined when that isn't known: the
-   * request failed, or something newer overtook it. `keepOnFailure` leaves what is shown when the request fails.
+   * request failed, or something newer overtook it. `keepOnFailure` leaves what is shown, if
+   * anyone is, when the request fails.
    */
   const lookUpUser = useCallback(
     async (keepOnFailure: boolean) => {
@@ -100,7 +133,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       let found: string | null | undefined
 
       try {
-        const data = requireData(await apiClient.GET('/api/auth/user'), 'User')
+        const data = await fetchUser()
 
         if (version !== identityVersion.current) return undefined
 
@@ -110,27 +143,30 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         else queryClient.clear()
 
         confirmSessionAccount(found)
-        setUser(data)
+        showUser(data)
       } catch {
         if (version !== identityVersion.current) return undefined
 
-        if (!keepOnFailure) {
+        if (!keepOnFailure || !identityKnown.current) {
           queryClient.clear()
-          confirmSessionAccount(null)
-          setUser(null)
+          showLookupFailed()
         }
       }
 
-      setLoading(false)
-
       return found
     },
-    [queryClient, keepOnlyChurchOf],
+    [queryClient, keepOnlyChurchOf, showUser, showLookupFailed],
   )
 
   const refreshUser = useCallback(async () => {
-    await lookUpUser(false)
-  }, [lookUpUser])
+    const expected = sessionAccountId()
+
+    if (!identityKnown.current) setLoading(true)
+
+    const actual = await lookUpUser(false)
+
+    if (expected !== undefined && actual !== undefined && actual !== expected) tellOtherTabs(actual)
+  }, [lookUpUser, tellOtherTabs])
 
   /**
    * Finds out who the shared cookie belongs to after something else may have replaced it. Unless that was a sign-in for
@@ -142,30 +178,49 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const expected = sessionAccountId()
 
       if (!sameAccount) {
+        identityKnown.current = false
         queryClient.clear()
         setUser(null)
+        setLookupFailed(false)
         setLoading(true)
       }
 
       const actual = await lookUpUser(sameAccount)
 
       if (actual !== undefined && actual !== expected) tellOtherTabs(actual)
+
+      return actual
     },
     [queryClient, lookUpUser, tellOtherTabs],
   )
 
-  /** Shows the account this tab just signed in as (null: signed out), and tells the other tabs. */
+  /**
+   * Shows the account that `change` signed in (null: signed out), and tells the other tabs. If another sign-in overtook
+   * it, the cookie may be that one's, so the tab finds out instead, and fails if someone else is signed in.
+   */
   const changeAccount = useCallback(
-    (next: UserInfo | null) => {
+    async <T extends UserInfo | null>(change: () => Promise<T>) => {
+      const sentIn = currentSession()
+      const next = await change()
+
+      if (sentIn !== currentSession()) {
+        const actual = await reconcile(false)
+
+        if (next !== null && actual !== undefined && actual !== accountIdOf(next)) throw new AccountChangedError()
+
+        return next
+      }
+
       identityVersion.current++
       startSession(accountIdOf(next))
       // The account may differ from the one this tab last showed, so nothing cached may be shown.
       queryClient.clear()
-      setUser(next)
-      setLoading(false)
+      showUser(next)
       tellOtherTabs(accountIdOf(next))
+
+      return next
     },
-    [queryClient, tellOtherTabs],
+    [queryClient, reconcile, showUser, tellOtherTabs],
   )
 
   /** Runs a change to the signed-in account. It fails with an AccountChangedError if another account signed in meanwhile. */
@@ -191,10 +246,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // The cookie may have been re-issued, and an answer to a request sent before could replace or clear the new one.
       startSession(accountIdOf(data))
       apply(data)
-      setUser(data)
-      setLoading(false)
+      showUser(data)
     },
-    [queryClient, reconcile],
+    [queryClient, reconcile, showUser],
   )
 
   // The tabs share one cookie, so once another tab changes the account this tab's requests run as that account.
@@ -233,37 +287,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const version = ++identityVersion.current
     const overtaken = () => cancelled || version !== identityVersion.current
 
-    apiClient
-      .GET('/api/auth/user')
-      .then(result => {
-        const data = requireData(result, 'User')
-
+    fetchUser()
+      .then(data => {
         if (overtaken()) return
 
         confirmSessionAccount(accountIdOf(data))
-        setUser(data)
+        showUser(data)
       })
       .catch(() => {
-        if (overtaken()) return
-
-        confirmSessionAccount(null)
-        setUser(null)
-      })
-      .finally(() => {
-        if (!overtaken()) setLoading(false)
+        if (!overtaken()) showLookupFailed()
       })
 
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [showUser, showLookupFailed])
 
   const login = useCallback(async (credentials: LoginRequest) => {
     try {
-      const data = requireData(await apiClient.POST('/api/auth/login', { body: credentials }), 'Login')
-
+      await changeAccount(async () => requireData(await apiClient.POST('/api/auth/login', { body: credentials }), 'Login'))
       setPendingVerification(null)
-      changeAccount(data)
     } catch (error) {
       if (error instanceof ApiError && error.problem?.type === EMAIL_NOT_CONFIRMED) {
         setPendingVerification({ email: credentials.email, password: credentials.password })
@@ -280,17 +323,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const confirmEmail = useCallback(async (request: ConfirmEmailRequest) => {
-    const data = requireData(await apiClient.POST('/api/auth/confirm-email', { body: request }), 'Verification')
-
+    await changeAccount(async () => requireData(await apiClient.POST('/api/auth/confirm-email', { body: request }), 'Verification'))
     setPendingVerification(null)
-    changeAccount(data)
   }, [changeAccount])
 
   const resetPassword = useCallback(async (request: ResetPasswordRequest) => {
-    const data = requireData(await apiClient.POST('/api/auth/reset-password', { body: request }), 'Password reset')
+    const data = await changeAccount(
+      async () => requireData(await apiClient.POST('/api/auth/reset-password', { body: request }), 'Password reset'),
+    )
 
     setPendingVerification(null)
-    changeAccount(data)
 
     return data
   }, [changeAccount])
@@ -312,9 +354,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const logout = useCallback(async () => {
     setPendingVerification(null)
-    await apiClient.POST('/api/auth/logout')
+    await changeAccount(async () => {
+      await apiClient.POST('/api/auth/logout')
 
-    changeAccount(null)
+      return null
+    })
   }, [changeAccount])
 
   const switchChurch = useCallback(async (churchId: string) => {
@@ -346,6 +390,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     () => ({
       user,
       loading,
+      lookupFailed,
       pendingVerification,
       login,
       register,
@@ -363,6 +408,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [
       user,
       loading,
+      lookupFailed,
       pendingVerification,
       login,
       register,

@@ -56,7 +56,14 @@ successful switch, clients should update their shared cookie state and reload st
 The web app does this when the *account* changes (sign-in, email verification, password reset,
 sign-out): tabs showing a different account drop what they cached and look up who is signed in
 before showing more.
-The check rejects stale-tab writes whose cookie and displayed church disagree; it does not
+
+A request may also name the account its tab shows in `X-Sheaf-Account` (the `userId` from
+`/api/auth/user`). If the cookie signs in a different account, an endpoint that needs sign-in
+returns 409 ProblemDetails (`account-header-conflict`) without running. The web app sends it on
+those requests, reads included and sign-out excepted, because another tab can change the account
+at any moment. It is optional and, like the church header, a consistency check rather than authorization.
+
+The church check rejects stale-tab writes whose cookie and displayed church disagree; it does not
 cancel requests already in flight or serialize concurrent cookie updates. This consistency
 header is not CSRF protection; the request-origin gate described below provides that protection.
 
@@ -87,7 +94,9 @@ sign-in email is separate from `Person.Email`, which staff and leaders can edit.
 addresses must be bare (`ada@example.org`, not `Ada <ada@example.org>`), so the
 display-name, comment and route forms of one address can't become separate accounts.
 Provider aliases (`ada+1@example.org`, Gmail's dots) still can, and each such account has
-its own email limits; the per-IP rate limit is what bounds those.
+its own email limits; the per-IP rate limit is what bounds those. Accounts made in those forms
+before they were refused share one set of waits between emails per mailbox, separate from the
+bare address's own, so they can neither multiply its mail nor hold up its owner.
 
 Verification and email-change codes exist only once emailed (`EmailCodeTokenProvider`,
 stored in `AspNetUserTokens`). Each works once, expires after 10 minutes, is discarded

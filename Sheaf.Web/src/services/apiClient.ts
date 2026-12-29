@@ -10,7 +10,11 @@ export const CHURCH_CONFLICT_PROBLEM_TYPE = 'tag:sheaf,2026:problems/church-head
 /** Problem type the API returns when a save looks like a duplicate and must be resent with confirm to go ahead. */
 export const CONFIRMATION_REQUIRED_PROBLEM_TYPE = 'urn:sheaf:problem:confirmation-required'
 
+/** Problem type the API returns when a request names a different account than the one signed in. */
+export const ACCOUNT_CONFLICT_PROBLEM_TYPE = 'tag:sheaf,2026:problems/account-header-conflict'
+
 const CHURCH_HEADER = 'X-Sheaf-Church'
+const ACCOUNT_HEADER = 'X-Sheaf-Account'
 
 type ProblemDetails = components['schemas']['HttpValidationProblemDetails']
 
@@ -82,8 +86,8 @@ export function onChurchConflict(listener: () => void): () => void {
  * reaches the page or its cache.
  */
 export class AccountChangedError extends Error {
-  constructor() {
-    super('The signed-in account changed before this finished. Check whether it was saved.')
+  constructor(message = 'The signed-in account changed before this finished. Check whether it was saved.') {
+    super(message)
     this.name = 'AccountChangedError'
   }
 }
@@ -97,6 +101,11 @@ interface Session {
 let session: Session = { accountId: undefined }
 const sentIn = new WeakMap<Request, Session>()
 const lateResponseListeners = new Set<(sameAccount: boolean) => void>()
+
+/** The current session, to compare later: a different object means the cookie may have been replaced since. */
+export function currentSession(): object {
+  return session
+}
 
 /** The account this tab's requests should be running as; see {@link Session}. */
 export function sessionAccountId() {
@@ -116,8 +125,9 @@ export function confirmSessionAccount(accountId: string | null) {
 
 /**
  * Calls `listener` when a request sent before the current session is answered. Any answer can set the cookie (renewing
- * it) or clear it (a 401), so the browser may be back on the earlier sign-in. `sameAccount` says whether that sign-in was
- * for the current account. Returns a function that stops listening.
+ * it) or clear it (a 401), so the browser may be back on the earlier sign-in. Also called when the API says a different
+ * account is signed in, and when an answer that could have replaced the cookie can't be read. `sameAccount` says whether
+ * the cookie must still be the current account's, if anyone's. Returns a function that stops listening.
  */
 export function onLateResponse(listener: (sameAccount: boolean) => void): () => void {
   lateResponseListeners.add(listener)
@@ -133,6 +143,8 @@ const CHANGES_ACCOUNT: ReadonlySet<string> = new Set([
   '/api/auth/logout',
 ])
 
+const LOOKUP = '/api/auth/user'
+
 export const apiClient = createClient<paths>({
   baseUrl: __API_BASE_URL__ || '',
   credentials: 'include',
@@ -140,8 +152,14 @@ export const apiClient = createClient<paths>({
 })
 
 apiClient.use({
-  onRequest({ request }) {
+  onRequest({ request, schemaPath }) {
     sentIn.set(request, session)
+
+    // Another tab can replace the cookie before this one hears of it, so each request says whose it is and the API
+    // refuses it if someone else is signed in. Requests that ask or change who is signed in go through regardless.
+    if (session.accountId && schemaPath !== LOOKUP && !CHANGES_ACCOUNT.has(schemaPath)) {
+      request.headers.set(ACCOUNT_HEADER, session.accountId)
+    }
 
     // A request that already names its church (see churchHeaders) keeps it, so cached data is always asked for by the
     // church it is cached under.
@@ -152,23 +170,37 @@ apiClient.use({
     return request
   },
   async onResponse({ request, response, schemaPath }) {
-    // Read before checking the session, so an account change while the body arrives is noticed too. A body that breaks
-    // off is thrown only after the check: its headers may already have changed the cookie.
+    const sent = sentIn.get(request)
+    const changesAccount = CHANGES_ACCOUNT.has(schemaPath)
+    let checked = sent
+
+    // Checked as soon as the headers are here, since they already changed the cookie and the body can take a while, and
+    // again after it, in case the account changed meanwhile.
+    const checkSession = () => {
+      if (sent === undefined || checked === session) return
+
+      checked = session
+      const sameAccount = !changesAccount && sent.accountId === session.accountId
+      lateResponseListeners.forEach(listener => listener(sameAccount))
+    }
+
+    checkSession()
+
     const read = await response.clone().text().then(
       text => ({ text }),
       (error: Error) => ({ error }),
     )
 
-    const sent = sentIn.get(request)
+    checkSession()
 
-    if (sent !== undefined && sent !== session) {
-      const sameAccount = sent.accountId === session.accountId
-      lateResponseListeners.forEach(listener => listener(sameAccount))
+    if (sent !== undefined && !changesAccount && sent.accountId !== session.accountId) throw new AccountChangedError()
 
-      if (!sameAccount && !CHANGES_ACCOUNT.has(schemaPath)) throw new AccountChangedError()
+    if ('error' in read) {
+      // The headers may have replaced the cookie, but not with whose. A read that broke off can only have renewed it.
+      if (sent === session && request.method !== 'GET') lateResponseListeners.forEach(listener => listener(!changesAccount))
+
+      throw read.error
     }
-
-    if ('error' in read) throw read.error
 
     if (response.ok) return
 
@@ -179,6 +211,11 @@ apiClient.use({
     const fallback = (request.method !== 'GET' && body) || `HTTP error! status: ${response.status}`
     const validationMessages = Object.values(problem?.errors ?? {}).flat()
     const message = validationMessages.join('\n') || String(problem?.detail || problem?.title || fallback)
+
+    if (problem?.type === ACCOUNT_CONFLICT_PROBLEM_TYPE) {
+      lateResponseListeners.forEach(listener => listener(false))
+      throw new AccountChangedError('A different account is signed in now, so this was not done.')
+    }
 
     if (problem?.type === CHURCH_CONFLICT_PROBLEM_TYPE) {
       conflictListeners.forEach(listener => listener())

@@ -67,6 +67,23 @@ describe('AcceptInvitation', () => {
     expect(screen.getByRole('status', { name: 'Location' })).toHaveTextContent(/^\/invitations\/accept$/)
   })
 
+  it('AcceptInvitation_AccountLookupFails_OffersARetryInsteadOfSigningIn', async () => {
+    let failing = true
+    mockApi({
+      'GET /api/auth/user': () => (failing ? Promise.reject(new TypeError('Failed to fetch')) : json(signedInUser('Leader', []))),
+      'POST /api/invitations/preview': () => json(preview()),
+    })
+
+    const { user } = renderAccept()
+    const retry = await screen.findByRole('button', { name: 'Retry' })
+    expect(screen.queryByRole('button', { name: 'Sign in' })).not.toBeInTheDocument()
+    failing = false
+    await user.click(retry)
+
+    expect(await screen.findByText(/You're invited to use Sheaf for/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Sign in' })).not.toBeInTheDocument()
+  })
+
   it('AcceptInvitation_CreateAccount_OpensSignUpWithTheInvitedAddress', async () => {
     mockApi({
       'GET /api/auth/user': () => json(signedOut),

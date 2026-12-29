@@ -11,6 +11,7 @@ import Typography from '@mui/material/Typography'
 import { useSnackbar } from 'notistack'
 import type { components } from '@/api/schema'
 import { Loading, RetryButton } from '@/components/Feedback'
+import AccountUnknownAlert from '@/components/AccountUnknownAlert'
 import { useAuth } from '@/contexts/AuthContext'
 import { apiClient, ApiError, errorText, requireData } from '@/services/apiClient'
 import {
@@ -38,7 +39,7 @@ const FINAL_PROBLEMS = new Set([
 export default function AcceptInvitation() {
   const location = useLocation()
   const navigate = useNavigate()
-  const { user, loading, logout, refreshUser, acceptInvitation } = useAuth()
+  const { user, loading, lookupFailed, logout, refreshUser, acceptInvitation } = useAuth()
   const { enqueueSnackbar } = useSnackbar()
   const queryClient = useQueryClient()
   const [fromUrl] = useState(() => parseInvitationLink(location.search, location.hash))
@@ -98,6 +99,8 @@ export default function AcceptInvitation() {
           <Alert severity="info">Open the link in your invitation email to accept it.</Alert>
         ) : preview.isPending || loading ? (
           <Loading />
+        ) : lookupFailed ? (
+          <AccountUnknownAlert />
         ) : preview.isError ? (
           <Alert
             severity="error"

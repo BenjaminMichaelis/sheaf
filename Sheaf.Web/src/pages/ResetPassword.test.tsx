@@ -255,6 +255,24 @@ describe('ResetPassword', () => {
     expect(screen.getByTestId('reset-button')).toBeEnabled()
   })
 
+  it('ResetPassword_AccountLookupFails_NeedsARetryBeforeSubmitting', async () => {
+    let failing = true
+    mockApi({
+      'GET /api/auth/user': () =>
+        failing ? Promise.reject(new TypeError('Failed to fetch')) : json({ ...signedInUser('Leader', []), userId: 'someone-else' }),
+    })
+
+    const { user } = renderAt(`${RESET_PASSWORD_PATH}#user=u-1&token=good`)
+    expect(await screen.findByTestId('account-unknown')).toBeInTheDocument()
+    expect(screen.getByTestId('reset-button')).toBeDisabled()
+    failing = false
+    await user.click(screen.getByRole('button', { name: 'Retry' }))
+
+    expect(await screen.findByTestId('other-account')).toBeInTheDocument()
+    expect(screen.queryByTestId('account-unknown')).not.toBeInTheDocument()
+    expect(screen.getByTestId('reset-button')).toBeEnabled()
+  })
+
   it('ResetPassword_NetworkFailure_KeepsFormAndSaysWhy', async () => {
     mockApi({
       'GET /api/auth/user': () => json({ isAuthenticated: false, churches: [] }),
