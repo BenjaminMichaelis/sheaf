@@ -77,6 +77,62 @@ export function onChurchConflict(listener: () => void): () => void {
   return () => conflictListeners.delete(listener)
 }
 
+/**
+ * Thrown instead of returning a response meant for an account that is no longer the one signed in, so nothing of theirs
+ * reaches the page or its cache.
+ */
+export class AccountChangedError extends Error {
+  constructor() {
+    super('The signed-in account changed before this finished. Check whether it was saved.')
+    this.name = 'AccountChangedError'
+  }
+}
+
+/** One sign-in, as this tab knows it. A new object is made whenever the shared cookie may have been replaced. */
+interface Session {
+  /** The account's id, null for nobody, or undefined until it is known. */
+  accountId: string | null | undefined
+}
+
+let session: Session = { accountId: undefined }
+const sentIn = new WeakMap<Request, Session>()
+const lateResponseListeners = new Set<(sameAccount: boolean) => void>()
+
+/** The account this tab's requests should be running as; see {@link Session}. */
+export function sessionAccountId() {
+  return session.accountId
+}
+
+/** Records that the sign-in cookie was replaced (even for the same account), so requests already sent are from before. */
+export function startSession(accountId: string | null | undefined) {
+  session = { accountId }
+}
+
+/** Records who the API says is signed in. That starts a session only when it isn't who this tab thought. */
+export function confirmSessionAccount(accountId: string | null) {
+  if (session.accountId === undefined) session.accountId = accountId
+  else if (session.accountId !== accountId) startSession(accountId)
+}
+
+/**
+ * Calls `listener` when a request sent before the current session is answered. Any answer can set the cookie (renewing
+ * it) or clear it (a 401), so the browser may be back on the earlier sign-in. `sameAccount` says whether that sign-in was
+ * for the current account. Returns a function that stops listening.
+ */
+export function onLateResponse(listener: (sameAccount: boolean) => void): () => void {
+  lateResponseListeners.add(listener)
+
+  return () => lateResponseListeners.delete(listener)
+}
+
+/** These answer with the account they signed in (or out), whichever one was signed in when they were sent. */
+const CHANGES_ACCOUNT: ReadonlySet<string> = new Set([
+  '/api/auth/login',
+  '/api/auth/confirm-email',
+  '/api/auth/reset-password',
+  '/api/auth/logout',
+])
+
 export const apiClient = createClient<paths>({
   baseUrl: __API_BASE_URL__ || '',
   credentials: 'include',
@@ -85,6 +141,8 @@ export const apiClient = createClient<paths>({
 
 apiClient.use({
   onRequest({ request }) {
+    sentIn.set(request, session)
+
     // A request that already names its church (see churchHeaders) keeps it, so cached data is always asked for by the
     // church it is cached under.
     if (activeChurchId && !request.headers.has(CHURCH_HEADER) && new URL(request.url, window.location.origin).pathname.startsWith('/api/church/')) {
@@ -93,12 +151,30 @@ apiClient.use({
 
     return request
   },
-  async onResponse({ request, response }) {
+  async onResponse({ request, response, schemaPath }) {
+    // Read before checking the session, so an account change while the body arrives is noticed too. A body that breaks
+    // off is thrown only after the check: its headers may already have changed the cookie.
+    const read = await response.clone().text().then(
+      text => ({ text }),
+      (error: Error) => ({ error }),
+    )
+
+    const sent = sentIn.get(request)
+
+    if (sent !== undefined && sent !== session) {
+      const sameAccount = sent.accountId === session.accountId
+      lateResponseListeners.forEach(listener => listener(sameAccount))
+
+      if (!sameAccount && !CHANGES_ACCOUNT.has(schemaPath)) throw new AccountChangedError()
+    }
+
+    if ('error' in read) throw read.error
+
     if (response.ok) return
 
     // Every failure's body is read so Problem Details (recovery guidance, church conflicts) reach the user. A plain
     // body is only shown for writes; for reads it is often an HTML error page from a proxy.
-    const body = await response.clone().text()
+    const body = read.text
     const problem = parseProblem(response, body)
     const fallback = (request.method !== 'GET' && body) || `HTTP error! status: ${response.status}`
     const validationMessages = Object.values(problem?.errors ?? {}).flat()

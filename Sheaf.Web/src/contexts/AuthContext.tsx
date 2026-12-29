@@ -10,7 +10,16 @@ import {
   PendingVerification,
   UpdateProfileRequest,
 } from '@/types'
-import { apiClient, ApiError, EMAIL_NOT_CONFIRMED, requireData } from '@/services/apiClient'
+import {
+  apiClient,
+  ApiError,
+  confirmSessionAccount,
+  EMAIL_NOT_CONFIRMED,
+  onLateResponse,
+  requireData,
+  sessionAccountId,
+  startSession,
+} from '@/services/apiClient'
 import { isOtherChurchQuery } from '@/services/churchQueries'
 import type { InvitationLink } from '@/utils/invitationLink'
 
@@ -65,8 +74,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient()
   // Counts lookups and account changes, so a response that something newer has overtaken is ignored.
   const identityVersion = useRef(0)
-  // The account this tab shows: null for nobody, undefined until it is known.
-  const shownUserId = useRef<string | null | undefined>(undefined)
   const accountChannel = useRef<BroadcastChannel | null>(null)
 
   // Church queries are keyed by church, so nothing cached for one church is shown under another; these drop what is no
@@ -99,15 +106,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
         found = accountIdOf(data)
 
-        if (found === shownUserId.current) keepOnlyChurchOf(data)
+        if (found === sessionAccountId()) keepOnlyChurchOf(data)
         else queryClient.clear()
 
+        confirmSessionAccount(found)
         setUser(data)
       } catch {
         if (version !== identityVersion.current) return undefined
 
         if (!keepOnFailure) {
           queryClient.clear()
+          confirmSessionAccount(null)
           setUser(null)
         }
       }
@@ -123,10 +132,33 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     await lookUpUser(false)
   }, [lookUpUser])
 
+  /**
+   * Finds out who the shared cookie belongs to after something else may have replaced it. Unless that was a sign-in for
+   * the `sameAccount`, the tab goes back to loading until it knows, so nobody can act as an account their requests don't
+   * run as. If the answer isn't who the tabs expected, the others are told. This ends once every tab has the real one.
+   */
+  const reconcile = useCallback(
+    async (sameAccount: boolean) => {
+      const expected = sessionAccountId()
+
+      if (!sameAccount) {
+        queryClient.clear()
+        setUser(null)
+        setLoading(true)
+      }
+
+      const actual = await lookUpUser(sameAccount)
+
+      if (actual !== undefined && actual !== expected) tellOtherTabs(actual)
+    },
+    [queryClient, lookUpUser, tellOtherTabs],
+  )
+
   /** Shows the account this tab just signed in as (null: signed out), and tells the other tabs. */
   const changeAccount = useCallback(
     (next: UserInfo | null) => {
       identityVersion.current++
+      startSession(accountIdOf(next))
       // The account may differ from the one this tab last showed, so nothing cached may be shown.
       queryClient.clear()
       setUser(next)
@@ -136,18 +168,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [queryClient, tellOtherTabs],
   )
 
-  /** Runs a change to the signed-in account. If the account changed meanwhile, its response may be about the old one. */
+  /** Runs a change to the signed-in account. It fails with an AccountChangedError if another account signed in meanwhile. */
   const updateAccount = useCallback(
     async (change: () => Promise<UserInfo>, apply: (next: UserInfo) => void = () => {}) => {
       const version = identityVersion.current
       const data = await change()
 
+      // Something newer was looked up meanwhile, so this answer may be out of date.
       if (version !== identityVersion.current) {
         queryClient.clear()
-        // The response may also have put the old account's cookie back, so the other tabs need the answer too.
-        const actual = await lookUpUser(false)
-
-        if (actual !== undefined) tellOtherTabs(actual)
+        await reconcile(true)
 
         return
       }
@@ -156,48 +186,38 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       identityVersion.current++
 
       // Another tab may have changed the account without this tab having heard yet.
-      if (accountIdOf(data) !== shownUserId.current) queryClient.clear()
+      if (accountIdOf(data) !== sessionAccountId()) queryClient.clear()
 
+      // The cookie may have been re-issued, and an answer to a request sent before could replace or clear the new one.
+      startSession(accountIdOf(data))
       apply(data)
       setUser(data)
       setLoading(false)
     },
-    [queryClient, lookUpUser, tellOtherTabs],
+    [queryClient, reconcile],
   )
 
-  useEffect(() => {
-    shownUserId.current = loading ? undefined : accountIdOf(user)
-  }, [user, loading])
-
-  // The tabs share one cookie, so once another tab changes the account this tab's requests run as that account. Until it
-  // knows who that is, it goes back to loading, so nobody can act on what it showed for the previous one.
+  // The tabs share one cookie, so once another tab changes the account this tab's requests run as that account.
   useEffect(() => {
     const channel = new BroadcastChannel(ACCOUNT_CHANNEL)
 
     channel.onmessage = (event: MessageEvent<AccountChange>) => {
-      const announced = event.data.userId
-      const sameAccount = announced === shownUserId.current
+      const sameAccount = event.data.userId === sessionAccountId()
 
-      if (!sameAccount) {
-        queryClient.clear()
-        setUser(null)
-        setLoading(true)
-      }
-
-      // Two tabs can change the account at once, and the cookie keeps whichever response came last. When that isn't the
-      // account announced, the tab that announced it is wrong too. This ends once every tab has seen the real one.
-      void lookUpUser(sameAccount).then(actual => {
-        if (actual !== undefined && actual !== announced) tellOtherTabs(actual)
-      })
+      startSession(event.data.userId)
+      void reconcile(sameAccount)
     }
 
     accountChannel.current = channel
+    const stopListening = onLateResponse(sameAccount => void reconcile(sameAccount))
 
     return () => {
       accountChannel.current = null
       channel.close()
+      stopListening()
+      startSession(undefined)
     }
-  }, [queryClient, lookUpUser, tellOtherTabs])
+  }, [reconcile])
 
   // Codes expire after about 10 minutes, so there is no reason to hold the password longer than that.
   useEffect(() => {
@@ -218,10 +238,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       .then(result => {
         const data = requireData(result, 'User')
 
-        if (!overtaken()) setUser(data)
+        if (overtaken()) return
+
+        confirmSessionAccount(accountIdOf(data))
+        setUser(data)
       })
       .catch(() => {
-        if (!overtaken()) setUser(null)
+        if (overtaken()) return
+
+        confirmSessionAccount(null)
+        setUser(null)
       })
       .finally(() => {
         if (!overtaken()) setLoading(false)
@@ -273,7 +299,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     await updateAccount(
       async () => requireData(await apiClient.POST('/api/auth/email/confirm', { body: request }), 'Email change'),
     )
-  }, [updateAccount])
+
+    // This ends the account's older sessions, so another tab's request sent before could be refused and clear the cookie.
+    tellOtherTabs(sessionAccountId() ?? null)
+  }, [updateAccount, tellOtherTabs])
 
   const updateProfile = useCallback(async (request: UpdateProfileRequest) => {
     await updateAccount(

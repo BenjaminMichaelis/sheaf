@@ -1,9 +1,8 @@
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { json, mockApi, signedInUser } from '@/test/renderApp'
 import type { UserInfo } from '@/types'
-import { AuthProvider, useAuth } from './AuthContext'
 
 const accountA: UserInfo = { ...signedInUser('Leader', []), userId: 'a', email: 'a@example.com' }
 const accountB: UserInfo = { ...signedInUser('Leader', []), userId: 'b', email: 'b@example.com' }
@@ -11,8 +10,11 @@ const nobody: UserInfo = { isAuthenticated: false, churches: [] }
 
 const resetLink = { userId: 'b', token: 'token', newPassword: 'pass-word-1' }
 
-/** Another browser tab: its own provider and query cache, sharing only the mocked API (the cookie) with the others. */
-function openTab() {
+/** Another browser tab: its own copy of the app's modules and query cache, sharing only the mocked API (the cookie). */
+async function openTab() {
+  vi.resetModules()
+  const { AuthProvider, useAuth } = await import('./AuthContext')
+  const { apiClient } = await import('@/services/apiClient')
   const queryClient = new QueryClient()
 
   const { result } = renderHook(() => useAuth(), {
@@ -23,7 +25,7 @@ function openTab() {
     ),
   })
 
-  return { auth: result, queryClient }
+  return { auth: result, queryClient, apiClient }
 }
 
 /** A response the test sends when it chooses. */
@@ -50,8 +52,8 @@ describe('AuthContext', () => {
       },
     })
 
-    const resetting = openTab()
-    const other = openTab()
+    const resetting = await openTab()
+    const other = await openTab()
     await waitFor(() => expect(other.auth.current.user?.userId).toBe('a'))
     await waitFor(() => expect(resetting.auth.current.loading).toBe(false))
     other.queryClient.setQueryData(['private'], 'belongs to a')
@@ -74,8 +76,8 @@ describe('AuthContext', () => {
       'POST /api/auth/reset-password': () => json(accountB),
     })
 
-    const resetting = openTab()
-    const other = openTab()
+    const resetting = await openTab()
+    const other = await openTab()
     await waitFor(() => expect(other.auth.current.user?.userId).toBe('b'))
     await waitFor(() => expect(resetting.auth.current.loading).toBe(false))
     other.queryClient.setQueryData(['private'], 'belongs to b')
@@ -98,8 +100,8 @@ describe('AuthContext', () => {
       'POST /api/auth/reset-password': () => json(accountB),
     })
 
-    const resetting = openTab()
-    const other = openTab()
+    const resetting = await openTab()
+    const other = await openTab()
     await waitFor(() => expect(other.auth.current.user?.userId).toBe('b'))
     await waitFor(() => expect(resetting.auth.current.loading).toBe(false))
     failing = true
@@ -117,7 +119,7 @@ describe('AuthContext', () => {
     let signedIn = accountA
     mockApi({ 'GET /api/auth/user': () => json(signedIn) })
 
-    const { auth, queryClient } = openTab()
+    const { auth, queryClient } = await openTab()
     await waitFor(() => expect(auth.current.user?.userId).toBe('a'))
     queryClient.setQueryData(['private'], 'belongs to a')
     signedIn = accountB
@@ -141,8 +143,8 @@ describe('AuthContext', () => {
       },
     })
 
-    const resetting = openTab()
-    const switching = openTab()
+    const resetting = await openTab()
+    const switching = await openTab()
     await waitFor(() => expect(switching.auth.current.user?.userId).toBe('a'))
     await waitFor(() => expect(resetting.auth.current.loading).toBe(false))
 
@@ -153,11 +155,203 @@ describe('AuthContext', () => {
     await act(async () => {
       signedIn = accountA
       churchSwitch.send(accountA)
-      await switched
+      await expect(switched).rejects.toThrow('The signed-in account changed')
     })
 
     await waitFor(() => expect(resetting.auth.current.user?.userId).toBe('a'))
     expect(switching.auth.current.user?.userId).toBe('a')
+  })
+
+  it('switchChurch_RefusalClearsTheCookieAfterAnotherTabsReset_EveryTabShowsSignedOut', async () => {
+    let refuse: (response: Response) => void = () => {}
+    let signedIn = accountB
+    mockApi({
+      'GET /api/auth/user': () => json(signedIn),
+      'POST /api/auth/church/c-1': () =>
+        new Promise<Response>(resolve => {
+          refuse = resolve
+        }),
+      'POST /api/auth/reset-password': () => json(accountB),
+    })
+
+    const resetting = await openTab()
+    const switching = await openTab()
+    await waitFor(() => expect(switching.auth.current.user?.userId).toBe('b'))
+    await waitFor(() => expect(resetting.auth.current.loading).toBe(false))
+
+    // The same account's reset ends its older sessions, so the switch is refused and the refusal clears the cookie.
+    const switched = switching.auth.current.switchChurch('c-1')
+    await act(() => resetting.auth.current.resetPassword(resetLink))
+    await act(() => new Promise(resolve => setTimeout(resolve, 50)))
+    signedIn = nobody
+
+    await act(async () => {
+      refuse(new Response(null, { status: 401 }))
+      await expect(switched).rejects.toMatchObject({ status: 401 })
+    })
+
+    await waitFor(() => expect(switching.auth.current.user?.isAuthenticated).toBe(false))
+    await waitFor(() => expect(resetting.auth.current.user?.isAuthenticated).toBe(false))
+  })
+
+  it('apiClient_AnyLateResponseAfterAnotherAccountSignsIn_IsRefusedAndHidesTheAccountUntilKnown', async () => {
+    const save = heldResponse()
+    const lookup = heldResponse()
+    let signedIn = accountA
+    let holdLookup = false
+    mockApi({
+      'GET /api/auth/user': () => (holdLookup ? lookup.response : json(signedIn)),
+      'PUT /api/auth/profile': () => save.response,
+      'POST /api/auth/reset-password': () => {
+        signedIn = accountB
+
+        return json(accountB)
+      },
+    })
+
+    const { auth, apiClient } = await openTab()
+    await waitFor(() => expect(auth.current.user?.userId).toBe('a'))
+
+    // As a page's own save would be: sent straight through the client, not through this context.
+    const saving = apiClient.PUT('/api/auth/profile', { body: { firstName: 'Ann', lastName: 'Lee' } })
+    await act(() => auth.current.resetPassword(resetLink))
+    expect(auth.current.user?.userId).toBe('b')
+    holdLookup = true
+
+    await act(async () => {
+      save.send(accountA)
+      await expect(saving).rejects.toThrow('The signed-in account changed')
+    })
+
+    expect(auth.current.user).toBeNull()
+    expect(auth.current.loading).toBe(true)
+
+    lookup.send(accountA)
+
+    await waitFor(() => expect(auth.current.user?.userId).toBe('a'))
+    expect(auth.current.loading).toBe(false)
+  })
+
+  it('resetPassword_AnotherTabSignsOutBeforeTheAnswer_StillSucceeds', async () => {
+    const reset = heldResponse()
+    let signedIn = accountA
+    mockApi({
+      'GET /api/auth/user': () => json(signedIn),
+      'POST /api/auth/logout': () => {
+        signedIn = nobody
+
+        return new Response(null, { status: 204 })
+      },
+      'POST /api/auth/reset-password': () => reset.response,
+    })
+
+    const leaving = await openTab()
+    const resetting = await openTab()
+    await waitFor(() => expect(resetting.auth.current.user?.userId).toBe('a'))
+    await waitFor(() => expect(leaving.auth.current.loading).toBe(false))
+
+    const resettingPassword = resetting.auth.current.resetPassword(resetLink)
+    await act(() => leaving.auth.current.logout())
+    await waitFor(() => expect(resetting.auth.current.user?.isAuthenticated).toBe(false))
+
+    await act(async () => {
+      signedIn = accountB
+      reset.send(accountB)
+      await expect(resettingPassword).resolves.toMatchObject({ userId: 'b' })
+    })
+
+    await waitFor(() => expect(resetting.auth.current.user?.userId).toBe('b'))
+    await waitFor(() => expect(leaving.auth.current.user?.userId).toBe('b'))
+  })
+
+  it('confirmEmailChange_OtherTabsOlderRequestIsRefusedAndClearsTheCookie_EveryTabShowsSignedOut', async () => {
+    let refuse: (response: Response) => void = () => {}
+    let signedIn = accountA
+
+    const api = mockApi({
+      'GET /api/auth/user': () => json(signedIn),
+      'POST /api/auth/email/confirm': () => json(accountA),
+      'POST /api/auth/church/c-1': () =>
+        new Promise<Response>(resolve => {
+          refuse = resolve
+        }),
+    })
+
+    const confirming = await openTab()
+    const other = await openTab()
+    await waitFor(() => expect(other.auth.current.user?.userId).toBe('a'))
+    await waitFor(() => expect(confirming.auth.current.user?.userId).toBe('a'))
+
+    const switched = other.auth.current.switchChurch('c-1')
+    await waitFor(() => expect(api).toHaveBeenCalledTimes(3))
+    await act(() => confirming.auth.current.confirmEmailChange({ newEmail: 'new@example.com', code: '123456' }))
+    // The confirmation, then the other tab's lookup.
+    await waitFor(() => expect(api).toHaveBeenCalledTimes(5))
+    signedIn = nobody
+
+    await act(async () => {
+      refuse(new Response(null, { status: 401 }))
+      await expect(switched).rejects.toMatchObject({ status: 401 })
+    })
+
+    await waitFor(() => expect(other.auth.current.user?.isAuthenticated).toBe(false))
+    await waitFor(() => expect(confirming.auth.current.user?.isAuthenticated).toBe(false))
+  })
+
+  it('confirmEmailChange_OwnOlderRequestIsRefusedAndClearsTheCookie_ShowsSignedOut', async () => {
+    let refuse: (response: Response) => void = () => {}
+    let signedIn = accountA
+    mockApi({
+      'GET /api/auth/user': () => json(signedIn),
+      'POST /api/auth/email/confirm': () => json(accountA),
+      'PUT /api/auth/profile': () =>
+        new Promise<Response>(resolve => {
+          refuse = resolve
+        }),
+    })
+
+    const { auth, apiClient } = await openTab()
+    await waitFor(() => expect(auth.current.user?.userId).toBe('a'))
+
+    const saving = apiClient.PUT('/api/auth/profile', { body: { firstName: 'Ann', lastName: 'Lee' } })
+    await act(() => auth.current.confirmEmailChange({ newEmail: 'new@example.com', code: '123456' }))
+    signedIn = nobody
+
+    await act(async () => {
+      refuse(new Response(null, { status: 401 }))
+      await expect(saving).rejects.toMatchObject({ status: 401 })
+    })
+
+    await waitFor(() => expect(auth.current.user?.isAuthenticated).toBe(false))
+  })
+
+  it('apiClient_LateResponseBreaksOff_StillFindsOutWhoIsSignedIn', async () => {
+    let breakOff: (response: Response) => void = () => {}
+    let signedIn = accountA
+    mockApi({
+      'GET /api/auth/user': () => json(signedIn),
+      'PUT /api/auth/profile': () =>
+        new Promise<Response>(resolve => {
+          breakOff = resolve
+        }),
+      'POST /api/auth/reset-password': () => json(accountB),
+    })
+
+    const { auth, apiClient } = await openTab()
+    await waitFor(() => expect(auth.current.user?.userId).toBe('a'))
+
+    const saving = apiClient.PUT('/api/auth/profile', { body: { firstName: 'Ann', lastName: 'Lee' } })
+    await act(() => auth.current.resetPassword(resetLink))
+    expect(auth.current.user?.userId).toBe('b')
+    // The headers arrived and put the old cookie back, then the connection dropped.
+    signedIn = accountA
+
+    await act(async () => {
+      breakOff(new Response(new ReadableStream({ start: controller => controller.error(new TypeError('network error')) })))
+      await expect(saving).rejects.toThrow()
+    })
+
+    await waitFor(() => expect(auth.current.user?.userId).toBe('a'))
   })
 
   it('resetPassword_AnotherTabsCookieArrivedLast_ResettingTabShowsTheRealAccount', async () => {
@@ -166,8 +360,8 @@ describe('AuthContext', () => {
       'POST /api/auth/reset-password': () => json(accountB),
     })
 
-    const resetting = openTab()
-    const other = openTab()
+    const resetting = await openTab()
+    const other = await openTab()
     await waitFor(() => expect(other.auth.current.user?.userId).toBe('a'))
     await waitFor(() => expect(resetting.auth.current.loading).toBe(false))
 
@@ -187,8 +381,8 @@ describe('AuthContext', () => {
       },
     })
 
-    const leaving = openTab()
-    const other = openTab()
+    const leaving = await openTab()
+    const other = await openTab()
     await waitFor(() => expect(other.auth.current.user?.userId).toBe('a'))
     await waitFor(() => expect(leaving.auth.current.loading).toBe(false))
 
@@ -197,14 +391,18 @@ describe('AuthContext', () => {
     await waitFor(() => expect(other.auth.current.user?.isAuthenticated).toBe(false))
   })
 
-  it('resetPassword_FirstLookupAnswersLate_KeepsTheResetAccount', async () => {
+  it.each([
+    ['ResetCookieKept_KeepsTheResetAccount', accountB],
+    ['OldCookieRenewed_ShowsTheAccountRequestsRunAs', accountA],
+  ])('resetPassword_FirstLookupAnswersLateAnd%s', async (_, finallySignedIn) => {
     const lookup = heldResponse()
+    let lookups = 0
     mockApi({
-      'GET /api/auth/user': () => lookup.response,
+      'GET /api/auth/user': () => (lookups++ === 0 ? lookup.response : json(finallySignedIn)),
       'POST /api/auth/reset-password': () => json(accountB),
     })
 
-    const { auth } = openTab()
+    const { auth } = await openTab()
     await act(() => auth.current.resetPassword(resetLink))
     expect(auth.current.loading).toBe(false)
 
@@ -214,7 +412,8 @@ describe('AuthContext', () => {
       await new Promise(resolve => setTimeout(resolve, 50))
     })
 
-    expect(auth.current.user?.userId).toBe('b')
+    expect(auth.current.loading).toBe(false)
+    expect(auth.current.user?.userId).toBe(finallySignedIn.userId)
   })
 
   it('updateProfile_AnswerIsForAnotherAccount_ForgetsThePreviousOnesData', async () => {
@@ -223,7 +422,7 @@ describe('AuthContext', () => {
       'PUT /api/auth/profile': () => json(accountB),
     })
 
-    const { auth, queryClient } = openTab()
+    const { auth, queryClient } = await openTab()
     await waitFor(() => expect(auth.current.user?.userId).toBe('a'))
     queryClient.setQueryData(['private'], 'belongs to a')
 
@@ -246,8 +445,8 @@ describe('AuthContext', () => {
       },
     })
 
-    const resetting = openTab()
-    const other = openTab()
+    const resetting = await openTab()
+    const other = await openTab()
     await waitFor(() => expect(other.auth.current.user?.userId).toBe('a'))
     await waitFor(() => expect(resetting.auth.current.loading).toBe(false))
 
@@ -257,9 +456,10 @@ describe('AuthContext', () => {
 
     await act(async () => {
       profile.send(accountA)
-      await saving
+      await expect(saving).rejects.toThrow('The signed-in account changed')
     })
 
+    await waitFor(() => expect(other.auth.current.loading).toBe(false))
     expect(other.auth.current.user?.userId).toBe('b')
   })
 })
