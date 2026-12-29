@@ -14,12 +14,14 @@ internal sealed class EmailCooldown(TimeProvider time)
     internal static readonly TimeSpan Interval = TimeSpan.FromSeconds(60);
     private const int PruneThreshold = 10_000;
     private readonly ConcurrentDictionary<string, DateTimeOffset> _lastSent = new(StringComparer.Ordinal);
+    private long _nextPrune;
+    private long _nextEscalatingPrune;
 
     /// <summary>Records a send for <paramref name="key"/> and returns true, unless one was recorded less than a minute ago.</summary>
     public bool TryStart(string key)
     {
         DateTimeOffset now = time.GetUtcNow();
-        if (_lastSent.Count > PruneThreshold)
+        if (PruneIsDue(ref _nextPrune, now) && _lastSent.Count > PruneThreshold)
         {
             foreach (KeyValuePair<string, DateTimeOffset> entry in _lastSent)
             {
@@ -60,7 +62,7 @@ internal sealed class EmailCooldown(TimeProvider time)
     public bool TryStartEscalating(string key, TimeSpan ceiling)
     {
         DateTimeOffset now = time.GetUtcNow();
-        if (_escalating.Count > PruneThreshold)
+        if (PruneIsDue(ref _nextEscalatingPrune, now) && _escalating.Count > PruneThreshold)
         {
             foreach (KeyValuePair<string, Escalation> entry in _escalating)
             {
@@ -100,6 +102,17 @@ internal sealed class EmailCooldown(TimeProvider time)
     internal static readonly TimeSpan QuietPeriod = TimeSpan.FromDays(1);
 
     private readonly ConcurrentDictionary<string, Escalation> _escalating = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// True for one caller each <see cref="Interval"/>. Pruning reads every entry and may find none old enough to drop,
+    /// so doing it on each request would make a flood of requests cost more the longer it lasts.
+    /// </summary>
+    private static bool PruneIsDue(ref long next, DateTimeOffset now)
+    {
+        long due = Volatile.Read(ref next);
+        return now.UtcTicks >= due
+            && Interlocked.CompareExchange(ref next, now.UtcTicks + Interval.Ticks, due) == due;
+    }
 
     private static TimeSpan Min(TimeSpan a, TimeSpan b) => a < b ? a : b;
 

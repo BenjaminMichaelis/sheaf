@@ -1,6 +1,8 @@
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.Options;
 
+using MimeKit;
+
 using Sheaf.Core.Authentication;
 using Sheaf.Data;
 
@@ -28,7 +30,7 @@ internal sealed class AccountEmails(
     public async Task SendConfirmationCodeAsync(ApplicationUser user, bool passwordProven = false)
     {
         const string purpose = UserManager<ApplicationUser>.ConfirmEmailTokenPurpose;
-        string key = passwordProven ? $"confirm-signin:{user.Id}" : $"confirm:{user.Id}";
+        string key = passwordProven ? $"confirm-signin:{CooldownOwner(user)}" : $"confirm:{CooldownOwner(user)}";
         if (await TryStartAsync(user, key, purpose, passwordProven)
             && await codes.TryGenerateAsync(purpose, users, user, passwordProven) is { } code)
         {
@@ -40,7 +42,7 @@ internal sealed class AccountEmails(
     /// <summary>Tells the owner of an existing account that someone tried to register their address.</summary>
     public async Task SendAlreadyRegisteredAsync(ApplicationUser user)
     {
-        if (cooldown.TryStart($"registered:{user.Id}"))
+        if (cooldown.TryStart($"registered:{CooldownOwner(user)}"))
         {
             await outbox.EnqueueAsync(new EmailMessage(EmailOf(user), "You already have a Sheaf account",
                 "Someone tried to create a Sheaf account with this email address, but you already have one.\n\n"
@@ -78,7 +80,7 @@ internal sealed class AccountEmails(
     /// <summary>The longest wait between reset links. Must stay under the links' lifetime.</summary>
     internal static readonly TimeSpan MaxResetLinkWait = TimeSpan.FromMinutes(30);
 
-    private static string ResetCooldownKey(ApplicationUser user) => $"reset:{user.Id}";
+    private static string ResetCooldownKey(ApplicationUser user) => $"reset:{CooldownOwner(user)}";
 
     /// <summary>A link lifetime in words, such as "1 hour" or "90 minutes".</summary>
     internal static string Describe(TimeSpan lifetime) => lifetime.TotalMinutes % 60 == 0
@@ -127,6 +129,21 @@ internal sealed class AccountEmails(
 
     private async Task<bool> TryStartAsync(ApplicationUser user, string cooldownKey, string purpose, bool passwordProven = false) =>
         await codes.CanIssueAsync(users, user, purpose, passwordProven) && cooldown.TryStart(cooldownKey);
+
+    /// <summary>
+    /// Whose cooldown <paramref name="user"/>'s mail counts toward: normally the account's own. Accounts from before
+    /// addresses had to be bare (<see cref="BareEmailAddressAttribute"/>) can hold other forms of an address, such as
+    /// <c>Ada &lt;ada@example.org&gt;</c>. Those share one cooldown per mailbox, so they can't multiply what it receives,
+    /// but not the bare address's own, or asking for mail to one of them would use up its owner's.
+    /// </summary>
+    private static string CooldownOwner(ApplicationUser user)
+    {
+        string email = EmailOf(user);
+        return MailboxAddress.TryParse(email, out MailboxAddress? mailbox)
+            && !string.Equals(mailbox.Address, email, StringComparison.OrdinalIgnoreCase)
+                ? $"mailbox:{mailbox.Address.ToUpperInvariant()}"
+                : user.Id;
+    }
 
     private static string EmailOf(ApplicationUser user) =>
         user.Email ?? throw new InvalidOperationException("Accounts always have an email address.");
