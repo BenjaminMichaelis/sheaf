@@ -473,6 +473,47 @@ describe('AuthContext', () => {
     await waitFor(() => expect(auth.current.user?.userId).toBe('b'))
   })
 
+  it('apiClient_SignInAnswersTogetherWithAResult_NeverReachesTheNewAccountsCache', async () => {
+    const save = json(accountA)
+    const login = json(accountB)
+    let finishBoth: () => void = () => {}
+
+    const bothRead = new Promise<void>(resolve => {
+      finishBoth = resolve
+    })
+
+    // Both results are read at the same moment, so without care their handling would alternate.
+    const readingSave = vi.spyOn(save, 'text').mockReturnValue(bothRead.then(() => JSON.stringify(accountA)))
+    const readingLogin = vi.spyOn(login, 'text').mockReturnValue(bothRead.then(() => JSON.stringify(accountB)))
+    let signedIn = accountA
+    mockApi({
+      'GET /api/auth/user': () => json(signedIn),
+      'PUT /api/auth/profile': () => save,
+      'POST /api/auth/login': () => login,
+    })
+
+    const { auth, apiClient, queryClient } = await openTab()
+    await waitFor(() => expect(auth.current.user?.userId).toBe('a'))
+
+    const saving = queryClient.getMutationCache().build(queryClient, {
+      mutationFn: () => apiClient.PUT('/api/auth/profile', { body: { firstName: 'Ann', lastName: 'Lee' } }),
+      onSuccess: ({ data }) => queryClient.setQueryData(['saved'], data),
+    }).execute(undefined)
+
+    const signingIn = auth.current.login({ email: 'b@example.com', password: 'pass-word-1' })
+    await waitFor(() => expect(readingSave).toHaveBeenCalled())
+    await waitFor(() => expect(readingLogin).toHaveBeenCalled())
+    signedIn = accountB
+
+    await act(async () => {
+      finishBoth()
+      await Promise.allSettled([saving, signingIn])
+    })
+
+    expect(auth.current.user?.userId).toBe('b')
+    expect(queryClient.getQueryData(['saved'])).toBeUndefined()
+  })
+
   it('apiClient_LateResponseStillSendingItsBody_HidesTheAccountStraightAway', async () => {
     const save = openResponse()
     const lookup = heldResponse()

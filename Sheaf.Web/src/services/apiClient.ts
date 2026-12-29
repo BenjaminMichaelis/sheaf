@@ -238,13 +238,31 @@ client.use({
 })
 
 /**
+ * Resolves in a new task, so what follows doesn't take turns with other promises that are already resolving. Unlike a
+ * timer, a message isn't slowed down while the tab is in the background.
+ */
+function newTask() {
+  return new Promise<void>(resolve => {
+    const { port1, port2 } = new MessageChannel()
+
+    port1.onmessage = () => {
+      port1.close()
+      resolve()
+    }
+
+    port2.postMessage(null)
+  })
+}
+
+/**
  * openapi-fetch reads a successful body only after the middleware above is done, so the account can still change during
- * that read. This checks once more when the result is ready. No waiting follows, so callers cache it before anything
- * else can change the account.
+ * that read. This checks once more when the result is ready, in a task of its own: a caller that caches the result
+ * without waiting for anything else does so in that same task, and a sign-in's result is handled in another.
  */
 function refusingLateResults<Send extends (...args: never[]) => Promise<{ response: Response }>>(send: Send): Send {
   const checked = async (...args: Parameters<Send>) => {
     const result = await send(...args)
+    await newTask()
     lastCheck.get(result.response)?.()
 
     return result
