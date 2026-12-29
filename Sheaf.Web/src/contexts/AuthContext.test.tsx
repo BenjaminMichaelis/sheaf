@@ -407,6 +407,72 @@ describe('AuthContext', () => {
     expect(auth.current.loading).toBe(false)
   })
 
+  it('resetPassword_OvertakenAndTheLookupFails_IsNotReportedAsSignedIn', async () => {
+    const reset = openResponse()
+    let failing = false
+    mockApi({
+      'GET /api/auth/user': () => (failing ? Promise.reject(new TypeError('Failed to fetch')) : json(accountA)),
+      'POST /api/auth/reset-password': () => reset.response,
+      'POST /api/auth/login': () => json(accountA),
+    })
+
+    const { auth } = await openTab()
+    await waitFor(() => expect(auth.current.user?.userId).toBe('a'))
+
+    const resetting = auth.current.resetPassword(resetLink)
+    await act(() => auth.current.login({ email: 'a@example.com', password: 'pass-word-1' }))
+    failing = true
+
+    await act(async () => {
+      reset.finish(accountB)
+      await expect(resetting).rejects.toThrow('could not be checked')
+    })
+
+    expect(auth.current.user).toBeNull()
+    expect(auth.current.lookupFailed).toBe(true)
+  })
+
+  it('apiClient_AccountChangesWhileTheResultIsRead_NeverReachesTheNewAccountsCache', async () => {
+    const save = json(accountA)
+    let finishRead: (body: string) => void = () => {}
+
+    const lastRead = new Promise<string>(resolve => {
+      finishRead = resolve
+    })
+
+    // openapi-fetch reads this after the client's middleware, which reads a copy, is done.
+    const reading = vi.spyOn(save, 'text').mockReturnValue(lastRead)
+    let signedIn = accountA
+    mockApi({
+      'GET /api/auth/user': () => json(signedIn),
+      'PUT /api/auth/profile': () => save,
+      'POST /api/auth/login': () => {
+        signedIn = accountB
+
+        return json(accountB)
+      },
+    })
+
+    const { auth, apiClient, queryClient } = await openTab()
+    await waitFor(() => expect(auth.current.user?.userId).toBe('a'))
+
+    const saving = queryClient.getMutationCache().build(queryClient, {
+      mutationFn: () => apiClient.PUT('/api/auth/profile', { body: { firstName: 'Ann', lastName: 'Lee' } }),
+      onSuccess: ({ data }) => queryClient.setQueryData(['saved'], data),
+    }).execute(undefined)
+
+    await waitFor(() => expect(reading).toHaveBeenCalled())
+    await act(() => auth.current.login({ email: 'b@example.com', password: 'pass-word-1' }))
+
+    await act(async () => {
+      finishRead(JSON.stringify(accountA))
+      await expect(saving).rejects.toThrow('The signed-in account changed')
+    })
+
+    expect(queryClient.getQueryData(['saved'])).toBeUndefined()
+    await waitFor(() => expect(auth.current.user?.userId).toBe('b'))
+  })
+
   it('apiClient_LateResponseStillSendingItsBody_HidesTheAccountStraightAway', async () => {
     const save = openResponse()
     const lookup = heldResponse()

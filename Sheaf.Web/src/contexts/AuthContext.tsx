@@ -196,7 +196,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   /**
    * Shows the account that `change` signed in (null: signed out), and tells the other tabs. If another sign-in overtook
-   * it, the cookie may be that one's, so the tab finds out instead, and fails if someone else is signed in.
+   * it, the cookie may be that one's, so the tab finds out instead, and fails unless that account is signed in.
    */
   const changeAccount = useCallback(
     async <T extends UserInfo | null>(change: () => Promise<T>) => {
@@ -206,7 +206,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (sentIn !== currentSession()) {
         const actual = await reconcile(false)
 
-        if (next !== null && actual !== undefined && actual !== accountIdOf(next)) throw new AccountChangedError()
+        if (next !== null && actual === undefined) {
+          throw new AccountChangedError('This may have gone through, but who is signed in now could not be checked.')
+        }
+
+        if (next !== null && actual !== accountIdOf(next)) throw new AccountChangedError()
 
         return next
       }

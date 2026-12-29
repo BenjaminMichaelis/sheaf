@@ -145,13 +145,16 @@ const CHANGES_ACCOUNT: ReadonlySet<string> = new Set([
 
 const LOOKUP = '/api/auth/user'
 
-export const apiClient = createClient<paths>({
+const client = createClient<paths>({
   baseUrl: __API_BASE_URL__ || '',
   credentials: 'include',
   fetch: request => fetch(request),
 })
 
-apiClient.use({
+/** What to check once a successful response's result is ready; see {@link refusingLateResults}. */
+const lastCheck = new WeakMap<Response, () => void>()
+
+client.use({
   onRequest({ request, schemaPath }) {
     sentIn.set(request, session)
 
@@ -191,9 +194,13 @@ apiClient.use({
       (error: Error) => ({ error }),
     )
 
-    checkSession()
+    const refuseIfAccountChanged = () => {
+      checkSession()
 
-    if (sent !== undefined && !changesAccount && sent.accountId !== session.accountId) throw new AccountChangedError()
+      if (sent !== undefined && !changesAccount && sent.accountId !== session.accountId) throw new AccountChangedError()
+    }
+
+    refuseIfAccountChanged()
 
     if ('error' in read) {
       // The headers may have replaced the cookie, but not with whose. A read that broke off can only have renewed it.
@@ -202,7 +209,11 @@ apiClient.use({
       throw read.error
     }
 
-    if (response.ok) return
+    if (response.ok) {
+      lastCheck.set(response, refuseIfAccountChanged)
+
+      return
+    }
 
     // Every failure's body is read so Problem Details (recovery guidance, church conflicts) reach the user. A plain
     // body is only shown for writes; for reads it is often an HTML error page from a proxy.
@@ -225,6 +236,29 @@ apiClient.use({
     throw new ApiError(message, response.status, problem)
   },
 })
+
+/**
+ * openapi-fetch reads a successful body only after the middleware above is done, so the account can still change during
+ * that read. This checks once more when the result is ready. No waiting follows, so callers cache it before anything
+ * else can change the account.
+ */
+function refusingLateResults<Send extends (...args: never[]) => Promise<{ response: Response }>>(send: Send): Send {
+  const checked = async (...args: Parameters<Send>) => {
+    const result = await send(...args)
+    lastCheck.get(result.response)?.()
+
+    return result
+  }
+
+  // SAFETY: Takes the same arguments and returns the same result; only the generic signature can't be inferred.
+  return checked as Send
+}
+
+export const apiClient = {
+  GET: refusingLateResults(client.GET),
+  POST: refusingLateResults(client.POST),
+  PUT: refusingLateResults(client.PUT),
+}
 
 /** The response's Problem Details, or null when the body is not Problem Details JSON. */
 function parseProblem(response: Response, body: string): ProblemDetails | null {
