@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import {
   UserInfo,
@@ -44,6 +44,18 @@ interface AuthContextType {
 
 const PENDING_VERIFICATION_LIFETIME_MS = 10 * 60 * 1000
 
+/** Tells the browser's other tabs whose sign-in cookie they now share. */
+const ACCOUNT_CHANNEL = 'sheaf-account'
+
+interface AccountChange {
+  /** The account now signed in, or null after signing out. */
+  userId: string | null
+}
+
+function accountIdOf(user: UserInfo | null) {
+  return user?.isAuthenticated ? (user.userId ?? null) : null
+}
+
 const AuthContext = createContext<AuthContextType | undefined>(undefined)
 
 export function AuthProvider({ children }: { children: ReactNode }) {
@@ -51,6 +63,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true)
   const [pendingVerification, setPendingVerification] = useState<PendingVerification | null>(null)
   const queryClient = useQueryClient()
+  // Counts lookups and account changes, so a response that something newer has overtaken is ignored.
+  const identityVersion = useRef(0)
+  // The account this tab shows: null for nobody, undefined until it is known.
+  const shownUserId = useRef<string | null | undefined>(undefined)
+  const accountChannel = useRef<BroadcastChannel | null>(null)
 
   // Church queries are keyed by church, so nothing cached for one church is shown under another; these drop what is no
   // longer needed. A changed account clears everything, so nothing from the previous account can be shown.
@@ -62,19 +79,125 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [queryClient],
   )
 
-  const refreshUser = useCallback(async () => {
-    try {
-      const data = requireData(await apiClient.GET('/api/auth/user'), 'User')
+  const tellOtherTabs = useCallback((userId: string | null) => {
+    accountChannel.current?.postMessage({ userId } satisfies AccountChange)
+  }, [])
 
-      keepOnlyChurchOf(data)
-      setUser(data)
-    } catch {
-      queryClient.clear()
-      setUser(null)
-    } finally {
+  /**
+   * Looks up who is signed in and shows them. Returns their id (null: nobody), or undefined when that isn't known: the
+   * request failed, or something newer overtook it. `keepOnFailure` leaves what is shown when the request fails.
+   */
+  const lookUpUser = useCallback(
+    async (keepOnFailure: boolean) => {
+      const version = ++identityVersion.current
+      let found: string | null | undefined
+
+      try {
+        const data = requireData(await apiClient.GET('/api/auth/user'), 'User')
+
+        if (version !== identityVersion.current) return undefined
+
+        found = accountIdOf(data)
+
+        if (found === shownUserId.current) keepOnlyChurchOf(data)
+        else queryClient.clear()
+
+        setUser(data)
+      } catch {
+        if (version !== identityVersion.current) return undefined
+
+        if (!keepOnFailure) {
+          queryClient.clear()
+          setUser(null)
+        }
+      }
+
       setLoading(false)
+
+      return found
+    },
+    [queryClient, keepOnlyChurchOf],
+  )
+
+  const refreshUser = useCallback(async () => {
+    await lookUpUser(false)
+  }, [lookUpUser])
+
+  /** Shows the account this tab just signed in as (null: signed out), and tells the other tabs. */
+  const changeAccount = useCallback(
+    (next: UserInfo | null) => {
+      identityVersion.current++
+      // The account may differ from the one this tab last showed, so nothing cached may be shown.
+      queryClient.clear()
+      setUser(next)
+      setLoading(false)
+      tellOtherTabs(accountIdOf(next))
+    },
+    [queryClient, tellOtherTabs],
+  )
+
+  /** Runs a change to the signed-in account. If the account changed meanwhile, its response may be about the old one. */
+  const updateAccount = useCallback(
+    async (change: () => Promise<UserInfo>, apply: (next: UserInfo) => void = () => {}) => {
+      const version = identityVersion.current
+      const data = await change()
+
+      if (version !== identityVersion.current) {
+        queryClient.clear()
+        // The response may also have put the old account's cookie back, so the other tabs need the answer too.
+        const actual = await lookUpUser(false)
+
+        if (actual !== undefined) tellOtherTabs(actual)
+
+        return
+      }
+
+      // A lookup still in flight was sent before this change.
+      identityVersion.current++
+
+      // Another tab may have changed the account without this tab having heard yet.
+      if (accountIdOf(data) !== shownUserId.current) queryClient.clear()
+
+      apply(data)
+      setUser(data)
+      setLoading(false)
+    },
+    [queryClient, lookUpUser, tellOtherTabs],
+  )
+
+  useEffect(() => {
+    shownUserId.current = loading ? undefined : accountIdOf(user)
+  }, [user, loading])
+
+  // The tabs share one cookie, so once another tab changes the account this tab's requests run as that account. Until it
+  // knows who that is, it goes back to loading, so nobody can act on what it showed for the previous one.
+  useEffect(() => {
+    const channel = new BroadcastChannel(ACCOUNT_CHANNEL)
+
+    channel.onmessage = (event: MessageEvent<AccountChange>) => {
+      const announced = event.data.userId
+      const sameAccount = announced === shownUserId.current
+
+      if (!sameAccount) {
+        queryClient.clear()
+        setUser(null)
+        setLoading(true)
+      }
+
+      // Two tabs can change the account at once, and the cookie keeps whichever response came last. When that isn't the
+      // account announced, the tab that announced it is wrong too. This ends once every tab has seen the real one.
+      void lookUpUser(sameAccount).then(actual => {
+        if (actual !== undefined && actual !== announced) tellOtherTabs(actual)
+      })
     }
-  }, [queryClient, keepOnlyChurchOf])
+
+    accountChannel.current = channel
+
+    return () => {
+      accountChannel.current = null
+      channel.close()
+    }
+  }, [queryClient, lookUpUser, tellOtherTabs])
 
   // Codes expire after about 10 minutes, so there is no reason to hold the password longer than that.
   useEffect(() => {
@@ -87,18 +210,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let cancelled = false
+    const version = ++identityVersion.current
+    const overtaken = () => cancelled || version !== identityVersion.current
+
     apiClient
       .GET('/api/auth/user')
       .then(result => {
         const data = requireData(result, 'User')
 
-        if (!cancelled) setUser(data)
+        if (!overtaken()) setUser(data)
       })
       .catch(() => {
-        if (!cancelled) setUser(null)
+        if (!overtaken()) setUser(null)
       })
       .finally(() => {
-        if (!cancelled) setLoading(false)
+        if (!overtaken()) setLoading(false)
       })
 
     return () => {
@@ -111,8 +237,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const data = requireData(await apiClient.POST('/api/auth/login', { body: credentials }), 'Login')
 
       setPendingVerification(null)
-      queryClient.clear()
-      setUser(data)
+      changeAccount(data)
     } catch (error) {
       if (error instanceof ApiError && error.problem?.type === EMAIL_NOT_CONFIRMED) {
         setPendingVerification({ email: credentials.email, password: credentials.password })
@@ -120,7 +245,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       throw error
     }
-  }, [queryClient])
+  }, [changeAccount])
 
   const register = useCallback(async (data: RegisterRequest) => {
     await apiClient.POST('/api/auth/register', { body: data })
@@ -132,55 +257,51 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const data = requireData(await apiClient.POST('/api/auth/confirm-email', { body: request }), 'Verification')
 
     setPendingVerification(null)
-    queryClient.clear()
-    setUser(data)
-  }, [queryClient])
+    changeAccount(data)
+  }, [changeAccount])
 
   const resetPassword = useCallback(async (request: ResetPasswordRequest) => {
     const data = requireData(await apiClient.POST('/api/auth/reset-password', { body: request }), 'Password reset')
 
-    // The link may be for a different account than the one this tab last showed, so nothing cached may be shown.
     setPendingVerification(null)
-    queryClient.clear()
-    setUser(data)
+    changeAccount(data)
 
     return data
-  }, [queryClient])
+  }, [changeAccount])
 
   const confirmEmailChange = useCallback(async (request: ConfirmEmailChangeRequest) => {
-    const data = requireData(await apiClient.POST('/api/auth/email/confirm', { body: request }), 'Email change')
-
-    setUser(data)
-  }, [])
+    await updateAccount(
+      async () => requireData(await apiClient.POST('/api/auth/email/confirm', { body: request }), 'Email change'),
+    )
+  }, [updateAccount])
 
   const updateProfile = useCallback(async (request: UpdateProfileRequest) => {
-    const data = requireData(await apiClient.PUT('/api/auth/profile', { body: request }), 'Profile')
-
-    setUser(data)
-  }, [])
+    await updateAccount(
+      async () => requireData(await apiClient.PUT('/api/auth/profile', { body: request }), 'Profile'),
+    )
+  }, [updateAccount])
 
   const logout = useCallback(async () => {
     setPendingVerification(null)
     await apiClient.POST('/api/auth/logout')
 
-    queryClient.clear()
-    setUser(null)
-  }, [queryClient])
+    changeAccount(null)
+  }, [changeAccount])
 
   const switchChurch = useCallback(async (churchId: string) => {
-    const data = requireData(await apiClient.POST('/api/auth/church/{churchId}', { params: { path: { churchId } } }), 'Church switch')
-
-    keepOnlyChurchOf(data)
-    setUser(data)
-  }, [keepOnlyChurchOf])
+    await updateAccount(
+      async () => requireData(await apiClient.POST('/api/auth/church/{churchId}', { params: { path: { churchId } } }), 'Church switch'),
+      keepOnlyChurchOf,
+    )
+  }, [updateAccount, keepOnlyChurchOf])
 
   const acceptInvitation = useCallback(async (link: InvitationLink) => {
-    const data = requireData(await apiClient.POST('/api/invitations/accept', { body: link }), 'Invitation')
-
-    // The session now acts in another church, possibly with a new role, so nothing cached before may be shown.
-    queryClient.clear()
-    setUser(data)
-  }, [queryClient])
+    await updateAccount(
+      async () => requireData(await apiClient.POST('/api/invitations/accept', { body: link }), 'Invitation'),
+      // The session now acts in another church, possibly with a new role, so nothing cached before may be shown.
+      () => queryClient.clear(),
+    )
+  }, [updateAccount, queryClient])
 
   const clearPendingVerification = useCallback(() => setPendingVerification(null), [])
 

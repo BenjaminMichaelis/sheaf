@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import Alert from '@mui/material/Alert'
 import Box from '@mui/material/Box'
@@ -21,7 +21,7 @@ import { parseResetLink, RESET_PASSWORD_PATH, type ResetLink } from '@/utils/res
 export default function ResetPassword() {
   const location = useLocation()
   const navigate = useNavigate()
-  const { user, resetPassword } = useAuth()
+  const { user, loading: accountLoading, resetPassword } = useAuth()
   const { enqueueSnackbar } = useSnackbar()
   const [link, setLink] = useState(() => parseResetLink(location.hash))
   const [readHash, setReadHash] = useState(location.hash)
@@ -31,12 +31,11 @@ export default function ResetPassword() {
   const [confirmPassword, setConfirmPassword] = useState('')
   const [loading, setLoading] = useState(false)
 
-  // A newer link opened in this tab replaces the one the page already read. Opening the same link again changes nothing.
+  // A newer link opened in this tab replaces the one the page already read, even when it is incomplete: the form must
+  // never submit a link other than the last one opened. Opening the same link again changes nothing.
   if (location.hash && location.hash !== readHash) {
     setReadHash(location.hash)
-    const newer = parseResetLink(location.hash)
-
-    if (newer) setLink(newer)
+    setLink(parseResetLink(location.hash))
   }
 
   const rejected = link !== null && link === refusedLink
@@ -46,6 +45,17 @@ export default function ResetPassword() {
   useEffect(() => {
     if (location.hash) navigate(RESET_PASSWORD_PATH, { replace: true })
   }, [location.hash, navigate])
+
+  // Lets a submission that is still waiting see whether a newer link was opened, or the page left, meanwhile.
+  const latestLink = useRef<ResetLink | null>(null)
+
+  useEffect(() => {
+    latestLink.current = link
+
+    return () => {
+      latestLink.current = null
+    }
+  }, [link])
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -69,7 +79,9 @@ export default function ResetPassword() {
       enqueueSnackbar(`Password changed. You're signed in as ${account.email ?? 'the account the link was for'}.`, {
         variant: 'success',
       })
-      navigate(pathAfterSignIn(), { replace: true })
+
+      // A newer link's token is held only by this page, so leaving would lose it. Nobody is pulled back who already left.
+      if (latestLink.current === submitted) navigate(pathAfterSignIn(), { replace: true })
     } catch (error) {
       if (error instanceof ApiError && refusesLink(error)) {
         setRefusedLink(submitted)
@@ -118,7 +130,8 @@ export default function ResetPassword() {
             fullWidth
             size="large"
             sx={{ mt: 3 }}
-            loading={loading}
+            // Until the signed-in account is known, the page can't warn that the link is for a different one.
+            loading={loading || accountLoading}
             data-testid="reset-button"
           >
             Set new password

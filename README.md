@@ -53,6 +53,9 @@ Unsafe requests under `/api/church` must include `X-Sheaf-Church` with the churc
 currently shown by the client, in `D` Guid format. Missing, malformed, or mismatched
 values return 409 ProblemDetails; safe methods do not require the header. After a
 successful switch, clients should update their shared cookie state and reload stale tabs.
+The web app does this when the *account* changes (sign-in, email verification, password reset,
+sign-out): tabs showing a different account drop what they cached and look up who is signed in
+before showing more.
 The check rejects stale-tab writes whose cookie and displayed church disagree; it does not
 cancel requests already in flight or serialize concurrent cookie updates. This consistency
 header is not CSRF protection; the request-origin gate described below provides that protection.

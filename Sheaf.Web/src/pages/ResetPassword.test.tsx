@@ -15,7 +15,13 @@ function Where() {
 
 /** Opens a second reset link in the same tab, as clicking the link in a newer email does. */
 function OpenNewerLink() {
-  return <Link to={`${RESET_PASSWORD_PATH}#user=u-1&token=newer`}>Open newer link</Link>
+  return (
+    <>
+      <Link to={`${RESET_PASSWORD_PATH}#user=u-1&token=newer`}>Open newer link</Link>
+      <Link to={`${RESET_PASSWORD_PATH}#user=u-2`}>Open incomplete link</Link>
+      <Link to="/elsewhere">Go elsewhere</Link>
+    </>
+  )
 }
 
 function renderAt(path: string) {
@@ -37,6 +43,7 @@ async function submitNewPassword(user: ReturnType<typeof renderApp>['user']) {
   await user.paste('pass-word-1')
   await user.click(screen.getByLabelText(/^Confirm new password/))
   await user.paste('pass-word-1')
+  await waitFor(() => expect(screen.getByTestId('reset-button')).toBeEnabled())
   await user.click(screen.getByTestId('reset-button'))
 }
 
@@ -164,6 +171,88 @@ describe('ResetPassword', () => {
 
     await waitFor(() => expect(screen.getByTestId('reset-button')).toBeEnabled())
     expect(screen.queryByTestId('rejected-link')).not.toBeInTheDocument()
+  })
+
+  it('ResetPassword_NewerLinkOpenedWhileOldOneSucceeds_KeepsNewerTokenAndSaysWhoIsSignedIn', async () => {
+    const tokens: string[] = []
+    let acceptOld: (response: Response) => void = () => {}
+
+    mockApi({
+      'GET /api/auth/user': () => json({ isAuthenticated: false, churches: [] }),
+      'POST /api/auth/reset-password': async request => {
+        // SAFETY: the page sends a ResetPasswordRequest.
+        const sent = (await request.json()) as ResetPasswordRequest
+        tokens.push(sent.token)
+
+        return sent.token === 'newer'
+          ? json(signedInUser('Leader', []))
+          : new Promise<Response>(resolve => {
+              acceptOld = resolve
+            })
+      },
+    })
+
+    const { user } = renderAt(`${RESET_PASSWORD_PATH}#user=u-1&token=old`)
+    await submitNewPassword(user)
+    await waitFor(() => expect(tokens).toEqual(['old']))
+    await user.click(screen.getByRole('link', { name: 'Open newer link' }))
+    acceptOld(json(signedInUser('Leader', [])))
+
+    expect(await screen.findByText(/signed in as leader@example.com/)).toBeInTheDocument()
+    expect(screen.getByRole('status', { name: 'Location' })).toHaveTextContent(new RegExp(`^${RESET_PASSWORD_PATH}$`))
+    await waitFor(() => expect(screen.getByTestId('reset-button')).toBeEnabled())
+    await user.click(screen.getByTestId('reset-button'))
+    await waitFor(() => expect(tokens).toEqual(['old', 'newer']))
+  })
+
+  it('ResetPassword_PageLeftBeforeTheAnswer_StaysOnTheNewPage', async () => {
+    let accept: ((response: Response) => void) | undefined
+
+    mockApi({
+      'GET /api/auth/user': () => json({ isAuthenticated: false, churches: [] }),
+      'POST /api/auth/reset-password': () =>
+        new Promise<Response>(resolve => {
+          accept = resolve
+        }),
+    })
+
+    const { user } = renderAt(`${RESET_PASSWORD_PATH}#user=u-1&token=good`)
+    await submitNewPassword(user)
+    await waitFor(() => expect(accept).toBeDefined())
+    await user.click(screen.getByRole('link', { name: 'Go elsewhere' }))
+    accept?.(json(signedInUser('Leader', [])))
+
+    expect(await screen.findByText(/signed in as leader@example.com/)).toBeInTheDocument()
+    expect(screen.getByRole('status', { name: 'Location' })).toHaveTextContent(/^\/elsewhere$/)
+  })
+
+  it('ResetPassword_IncompleteLinkOpenedAfterAGoodOne_OffersNoFormForTheEarlierAccount', async () => {
+    mockApi({ 'GET /api/auth/user': () => json({ isAuthenticated: false, churches: [] }) })
+
+    const { user } = renderAt(`${RESET_PASSWORD_PATH}#user=u-1&token=good`)
+    await user.click(screen.getByRole('link', { name: 'Open incomplete link' }))
+
+    expect(await screen.findByTestId('missing-link')).toBeInTheDocument()
+    expect(screen.queryByTestId('reset-button')).not.toBeInTheDocument()
+  })
+
+  it('ResetPassword_SignedInAccountNotKnownYet_WaitsBeforeAllowingSubmission', async () => {
+    let answer: (response: Response) => void = () => {}
+
+    mockApi({
+      'GET /api/auth/user': () =>
+        new Promise<Response>(resolve => {
+          answer = resolve
+        }),
+    })
+
+    renderAt(`${RESET_PASSWORD_PATH}#user=u-1&token=good`)
+    expect(screen.getByTestId('reset-button')).toBeDisabled()
+    await waitFor(() => expect(fetch).toHaveBeenCalled())
+    answer(json({ ...signedInUser('Leader', []), userId: 'someone-else' }))
+
+    expect(await screen.findByTestId('other-account')).toBeInTheDocument()
+    expect(screen.getByTestId('reset-button')).toBeEnabled()
   })
 
   it('ResetPassword_NetworkFailure_KeepsFormAndSaysWhy', async () => {
